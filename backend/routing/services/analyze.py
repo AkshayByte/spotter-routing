@@ -1,0 +1,337 @@
+"""Route weather risk analysis orchestration."""
+from __future__ import annotations
+
+import math
+from datetime import datetime, timedelta, timezone
+
+from routing.services.mapbox import RouteData, _haversine_mi, geocode, get_directions
+from routing.services.risk_engine import (
+    Risk,
+    RouteStats,
+    assess,
+    checkpoint_distances,
+    recommend,
+    summarize_route,
+)
+from routing.services.weather import (
+    HourlySeries,
+    WeatherSample,
+    fetch_hourly_batch,
+    interpolate_weather,
+)
+
+
+def _point_segment_dist_sq(p: list[float], a: list[float], b: list[float]) -> float:
+    ax, ay = a[0], a[1]
+    bx, by = b[0], b[1]
+    px, py = p[0], p[1]
+    dx = bx - ax
+    dy = by - ay
+    denom = dx * dx + dy * dy
+    if denom == 0.0:
+        return (px - ax) ** 2 + (py - ay) ** 2
+    t = ((px - ax) * dx + (py - ay) * dy) / denom
+    if t < 0.0:
+        t = 0.0
+    elif t > 1.0:
+        t = 1.0
+    proj_x = ax + t * dx
+    proj_y = ay + t * dy
+    return (px - proj_x) ** 2 + (py - proj_y) ** 2
+
+
+def _dp_pass(coords: list[list[float]], eps: float) -> list[list[float]]:
+    n = len(coords)
+    if n <= 2:
+        return [list(pt) for pt in coords]
+    eps_sq = eps * eps
+    keep = bytearray(n)
+    keep[0] = 1
+    keep[n - 1] = 1
+    stack = [(0, n - 1)]
+    while stack:
+        start, end = stack.pop()
+        if end - start <= 1:
+            continue
+        a = coords[start]
+        b = coords[end]
+        max_d_sq = -1.0
+        max_idx = -1
+        for i in range(start + 1, end):
+            d_sq = _point_segment_dist_sq(coords[i], a, b)
+            if d_sq > max_d_sq:
+                max_d_sq = d_sq
+                max_idx = i
+        if max_d_sq > eps_sq and max_idx != -1:
+            keep[max_idx] = 1
+            stack.append((start, max_idx))
+            stack.append((max_idx, end))
+    return [list(coords[i]) for i in range(n) if keep[i]]
+
+
+def simplify_douglas_peucker(coords: list[list[float]], max_points: int = 1500) -> list[list[float]]:
+    """Simplify polyline with Douglas-Peucker so it has at most max_points vertices."""
+    if len(coords) <= max_points or len(coords) <= 2:
+        return [list(pt) for pt in coords]
+
+    xs = [p[0] for p in coords]
+    ys = [p[1] for p in coords]
+    diag = math.hypot(max(xs) - min(xs), max(ys) - min(ys))
+    hi_eps = max(1e-4, diag / 10000.0)
+    lo_eps = 0.0
+
+    best = _dp_pass(coords, hi_eps)
+    while len(best) > max_points and hi_eps < max(diag, 10.0):
+        lo_eps = hi_eps
+        hi_eps *= 2.0
+        best = _dp_pass(coords, hi_eps)
+
+    if len(best) > max_points:
+        return best[: max_points - 1] + [list(coords[-1])]
+
+    # Refine briefly toward max_points without descending into O(n^2) micro-jitter tolerances
+    min_refine_eps = max(hi_eps * 0.25, 1e-4)
+    for _ in range(4):
+        mid = (lo_eps + hi_eps) / 2.0
+        if mid < min_refine_eps:
+            break
+        candidate = _dp_pass(coords, mid)
+        if len(candidate) <= max_points:
+            best = candidate
+            hi_eps = mid
+        else:
+            lo_eps = mid
+    return best
+
+
+def resolve_location(loc: str | tuple[float, float]) -> tuple[float, float]:
+    """Resolve an address string via Mapbox Geocoding or return (lng, lat) tuple."""
+    if isinstance(loc, tuple):
+        return loc
+    suggestions = geocode(loc, limit=1)
+    if not suggestions:
+        raise ValueError(f"Could not geocode location: {loc!r}")
+    top = suggestions[0]
+    return (top.lng, top.lat)
+
+
+def locate_at_distance(route: RouteData, target_mi: float) -> tuple[float, float, float]:
+    """Walk cumulative arrays to interpolate (lat, lng, elapsed_seconds) at target_mi."""
+    dists = route.cumulative_distances_mi
+    durs = route.cumulative_durations_s
+    coords = route.geometry
+
+    if target_mi <= 0 or len(coords) == 1:
+        return (coords[0][1], coords[0][0], 0.0)
+    if target_mi >= dists[-1]:
+        return (coords[-1][1], coords[-1][0], durs[-1])
+
+    # Binary search for segment [i, i+1] bracketing target_mi
+    lo, hi = 0, len(dists) - 1
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        if dists[mid] <= target_mi:
+            lo = mid
+        else:
+            hi = mid
+
+    d0, d1 = dists[lo], dists[lo + 1]
+    span = d1 - d0
+    frac = 0.0 if span <= 0 else (target_mi - d0) / span
+    lng = coords[lo][0] + (coords[lo + 1][0] - coords[lo][0]) * frac
+    lat = coords[lo][1] + (coords[lo + 1][1] - coords[lo][1]) * frac
+    elapsed_s = durs[lo] + (durs[lo + 1] - durs[lo]) * frac
+    return (lat, lng, elapsed_s)
+
+
+def _storm_cells(routes: list[RouteData]) -> list[tuple[float, float, float, float, float, float]]:
+    """Return deterministic Gaussian storm cells: (center_lat, center_lng, sigma_mi, peak_wind, peak_gust, peak_rain).
+
+    - Primary cell (route 1 midpoint): ~41 mph wind, ~0.30 in/hr rain, sigma 60 mi
+      -> ~100 mi High at 20k lb, escalates to Severe at 45k lb.
+    - Route 2 tail: rain-only (~0.32 in/hr, wind <= 24 mph, sigma 90 mi)
+      -> ~125 mi High from rain only, untouched by load rules.
+    - Route 3 tail (if present): rain-only (~0.34 in/hr, wind <= 24 mph, sigma 95 mi)
+      offset away from route 1 so route 1 stays at 100 High mi while route 3 gets ~150+ High mi.
+    """
+    lat1, lng1, _ = locate_at_distance(routes[0], routes[0].distance_mi / 2.0)
+    cells = [(lat1 + 0.05, lng1 + 0.05, 60.0, 41.0, 54.0, 0.30)]
+    if len(routes) > 1:
+        lat2, lng2, _ = locate_at_distance(routes[1], routes[1].distance_mi / 2.0)
+        cells.append((lat2 + 0.03, lng2 + 0.03, 80.0, 24.0, 32.0, 0.32))
+    if len(routes) > 2:
+        lat3, lng3, _ = locate_at_distance(routes[2], routes[2].distance_mi / 2.0)
+        # Shift away from route 1's midpoint so the primary cell on route 1 isn't inflated
+        dlat = lat3 - lat1
+        dlng = lng3 - lng1
+        norm = math.hypot(dlat, dlng) or 1.0
+        cells.append((lat3 + 0.35 * (dlat / norm), lng3 + 0.35 * (dlng / norm), 75.0, 24.0, 32.0, 0.44))
+    return cells
+
+
+def _apply_storm_overlay(
+    sample: WeatherSample,
+    lat: float,
+    lng: float,
+    cells: list[tuple[float, float, float, float, float, float]],
+) -> WeatherSample:
+    """Overlay deterministic Gaussian wind/rain cells onto a checkpoint weather sample."""
+    wind = sample.wind_mph
+    gust = sample.gust_mph
+    rain = sample.rain_in_hr
+    for c_lat, c_lng, sigma_mi, p_wind, p_gust, p_rain in cells:
+        dist_mi = _haversine_mi((lng, lat), (c_lng, c_lat))
+        intensity = math.exp(-(dist_mi ** 2) / (2.0 * sigma_mi ** 2))
+        if intensity < 0.02:
+            continue
+        wind = max(wind, p_wind * intensity)
+        gust = max(gust, p_gust * intensity)
+        rain = max(rain, p_rain * intensity)
+
+    return WeatherSample(
+        wind_mph=round(wind, 2),
+        gust_mph=round(gust, 2),
+        rain_in_hr=round(rain, 3),
+        snow_in_hr=sample.snow_in_hr,
+        clamped=sample.clamped,
+    )
+
+
+def _calm_fallback_series(departure_utc: datetime) -> HourlySeries:
+    """Used only if Open-Meteo is unreachable during a synthetic storm demo."""
+    times = tuple(departure_utc + timedelta(hours=h) for h in range(120))
+    zeros = tuple(0.0 for _ in times)
+    winds = tuple(8.0 for _ in times)
+    gusts = tuple(12.0 for _ in times)
+    return HourlySeries(times=times, wind_mph=winds, gust_mph=gusts, rain_in_hr=zeros, snow_in_hr=zeros)
+
+
+def analyze_routes(
+    routes: list[RouteData],
+    departure_utc: datetime,
+    load_lb: float,
+    spacing_mi: int,
+    scenario: str = "live",
+) -> dict:
+    """Compute checkpoint weather assessments, route summaries, and recommendation."""
+    if not routes:
+        raise ValueError("No routes available to analyze.")
+
+    # 1. Build checkpoint geometry + ETAs for every route
+    route_checkpoints_meta: list[list[tuple[float, float, float, datetime]]] = []
+    all_coords: list[tuple[float, float]] = []
+
+    for route in routes:
+        dists = checkpoint_distances(route.distance_mi, spacing_mi)
+        pts: list[tuple[float, float, float, datetime]] = []
+        for d in dists:
+            lat, lng, elapsed_s = locate_at_distance(route, d)
+            eta = departure_utc + timedelta(seconds=elapsed_s)
+            pts.append((d, lat, lng, eta))
+            all_coords.append((lat, lng))
+        route_checkpoints_meta.append(pts)
+
+    # 2. Batch ONE weather request for all checkpoints across all routes (counted from departure hour)
+    departure_utc = departure_utc.astimezone(timezone.utc)
+    try:
+        series_list = fetch_hourly_batch(all_coords, start_date=departure_utc)
+    except Exception:
+        if scenario == "storm":
+            fallback = _calm_fallback_series(departure_utc.replace(minute=0, second=0, microsecond=0))
+            series_list = [fallback] * len(all_coords)
+        else:
+            raise
+
+    storm_cells = _storm_cells(routes) if scenario == "storm" else None
+
+    # 3. Interpolate weather, assess risk, summarize routes
+    idx = 0
+    route_payloads: list[dict] = []
+    stats_list: list[RouteStats] = []
+    any_clamped = False
+
+    for route, pts in zip(routes, route_checkpoints_meta):
+        cp_dicts: list[dict] = []
+        levels: list[Risk] = []
+        cp_miles: list[float] = []
+
+        for mile, lat, lng, eta in pts:
+            series = series_list[idx]
+            idx += 1
+            sample = interpolate_weather(series, eta)
+            if storm_cells is not None:
+                sample = _apply_storm_overlay(sample, lat, lng, storm_cells)
+            if sample.clamped:
+                any_clamped = True
+
+            assessment = assess(sample.wind_mph, sample.rain_in_hr, sample.snow_in_hr, load_lb)
+            levels.append(assessment.level)
+            cp_miles.append(mile)
+
+            cp_dicts.append(
+                {
+                    "lat": round(lat, 5),
+                    "lng": round(lng, 5),
+                    "mile": round(mile, 2),
+                    "eta": eta.isoformat(),
+                    "wind": round(sample.wind_mph, 1),
+                    "gust": round(sample.gust_mph, 1),
+                    "rain": round(sample.rain_in_hr, 3),
+                    "snow": round(sample.snow_in_hr, 3),
+                    "level": assessment.level.name,
+                    "risk": int(assessment.level),
+                    "reasons": list(assessment.reasons),
+                    "forecast_clamped": sample.clamped,
+                }
+            )
+
+        stats = summarize_route(route.route_id, route.distance_mi, route.duration_s, cp_miles, levels)
+        stats_list.append(stats)
+
+        miles_by_level = {lvl.name: round(stats.miles(lvl), 2) for lvl in Risk}
+        worst_level = max(levels) if levels else Risk.LOW
+        eta_final = departure_utc + timedelta(seconds=route.duration_s)
+
+        route_payloads.append(
+            {
+                "route_id": route.route_id,
+                "summary": {
+                    "distance_mi": round(route.distance_mi, 1),
+                    "duration_s": round(route.duration_s, 1),
+                    "eta_iso": eta_final.isoformat(),
+                    "synthesized": route.synthesized,
+                    "overall_level": worst_level.name,
+                },
+                "display_geometry": simplify_douglas_peucker(route.geometry, max_points=1500),
+                "miles_by_level": miles_by_level,
+                "avg_risk": round(stats.avg_risk, 3),
+                "checkpoints": cp_dicts,
+            }
+        )
+
+    best_stats, explanation = recommend(stats_list)
+    return {
+        "routes": route_payloads,
+        "recommended_route_id": best_stats.route_id,
+        "explanation": explanation,
+        "any_forecast_clamped": any_clamped,
+        "scenario": scenario,
+    }
+
+
+def run_analyze(validated_data: dict) -> dict:
+    """Resolve locations, fetch directions, and run route weather risk analysis."""
+    origin_coords = resolve_location(validated_data["origin"])
+    dest_coords = resolve_location(validated_data["destination"])
+
+    if _haversine_mi(origin_coords, dest_coords) < 0.1:
+        raise ValueError("Origin and destination are too close to route.")
+
+    routes = get_directions(origin_coords, dest_coords)
+    return analyze_routes(
+        routes=routes,
+        departure_utc=validated_data["departure_iso"],
+        load_lb=validated_data["load_lb"],
+        spacing_mi=int(validated_data["spacing_mi"]),
+        scenario=validated_data["scenario"],
+    )
