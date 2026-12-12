@@ -49,7 +49,9 @@ export function RouteCard({
         </div>
         <div>
           <span className="metric-label">Avg risk (0–4)</span>
-          <span className="metric-value">{avg_risk.toFixed(2)}</span>
+          <span className="metric-value">
+            {avg_risk !== null ? avg_risk.toFixed(2) : '—'}
+          </span>
         </div>
       </div>
 
@@ -58,28 +60,34 @@ export function RouteCard({
         <span>{formatLocalDateTimeWithZone(summary.eta_iso)}</span>
       </div>
 
-      <div className="miles-breakdown" aria-label="Miles by risk level">
-        {RISK_ORDER.map((lvl) => {
-          const miles = miles_by_level[lvl] ?? 0;
-          const meta = RISK_META[lvl];
-          return (
-            <span
-              key={lvl}
-              className={`miles-chip${miles === 0 ? ' muted' : ''}`}
-              style={{ borderColor: miles > 0 ? meta.border : undefined }}
-            >
+      {miles_by_level ? (
+        <div className="miles-breakdown" aria-label="Miles by risk level">
+          {RISK_ORDER.map((lvl) => {
+            const miles = miles_by_level[lvl] ?? 0;
+            const meta = RISK_META[lvl];
+            return (
               <span
-                className="risk-dot"
-                style={{ backgroundColor: meta.color }}
-                aria-hidden="true"
-              />
-              <span>
-                {meta.label}: {miles.toFixed(1)} mi
+                key={lvl}
+                className={`miles-chip${miles === 0 ? ' muted' : ''}`}
+                style={{ borderColor: miles > 0 ? meta.border : undefined }}
+              >
+                <span
+                  className="risk-dot"
+                  style={{ backgroundColor: meta.color }}
+                  aria-hidden="true"
+                />
+                <span>
+                  {meta.label}: {miles.toFixed(1)} mi
+                </span>
               </span>
-            </span>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="miles-unavailable">
+          Live weather unavailable — no risk breakdown
+        </div>
+      )}
     </button>
   );
 }

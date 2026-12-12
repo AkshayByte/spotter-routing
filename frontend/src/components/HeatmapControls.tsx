@@ -100,7 +100,7 @@ export function HeatmapControls({
   }
 
   return (
-    <div className="heatmap-bar" aria-label="Weather heatmap timeline controls">
+    <div className="heatmap-section" aria-label="Weather heatmap timeline controls">
       <div className="heatmap-bar-top">
         <div className="heatmap-title-group">
           <button

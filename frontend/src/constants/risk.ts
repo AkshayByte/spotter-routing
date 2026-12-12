@@ -1,7 +1,7 @@
-import type { RiskLevel } from '../types/routing';
+import type { OverallRiskLevel, RiskLevel } from '../types/routing';
 
 export interface RiskVisualMeta {
-  level: RiskLevel;
+  level: OverallRiskLevel;
   label: string;
   color: string;
   bg: string;
@@ -17,6 +17,16 @@ export const RISK_ORDER: readonly RiskLevel[] = [
   'SEVERE',
   'NO_TRAVEL',
 ];
+
+export const UNKNOWN_RISK_META: RiskVisualMeta = {
+  level: 'UNKNOWN',
+  label: 'Weather Unavailable',
+  color: '#64748b',
+  bg: '#f1f5f9',
+  border: '#cbd5e1',
+  text: '#475569',
+  summary: 'Live weather forecast unavailable',
+};
 
 export const RISK_META: Record<RiskLevel, RiskVisualMeta> = {
   LOW: {
@@ -65,3 +75,8 @@ export const RISK_META: Record<RiskLevel, RiskVisualMeta> = {
     summary: 'Wind ≥55 (or 45–54 + >30k lb), rain >1.00", snow >3.0"',
   },
 };
+
+export function getRiskMeta(level: OverallRiskLevel): RiskVisualMeta {
+  if (level === 'UNKNOWN') return UNKNOWN_RISK_META;
+  return RISK_META[level] ?? UNKNOWN_RISK_META;
+}

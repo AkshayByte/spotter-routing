@@ -1,12 +1,12 @@
 import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { RISK_META } from '../constants/risk';
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import { getRiskMeta } from '../constants/risk';
 import type {
   AnalyzedRoute,
   Checkpoint,
   HeatmapGeoJson,
-  RiskLevel,
+  OverallRiskLevel,
 } from '../types/routing';
 import { formatLocalDateTimeWithZone, formatRouteLabel } from '../utils/format';
 
@@ -26,6 +26,7 @@ interface RouteMapProps {
   heatmapData?: HeatmapGeoJson;
   heatmapEnabled: boolean;
   onRegisterHourUpdater?: (updater: (hour: number) => void) => void;
+  bottomPanelRef?: RefObject<HTMLDivElement | null>;
 }
 
 function escapeHtml(text: string): string {
@@ -126,7 +127,7 @@ function buildCheckpointsGeoJson(
           rain: cp.rain,
           snow: cp.snow,
           level: cp.level,
-          color: RISK_META[cp.level].color,
+          color: getRiskMeta(cp.level).color,
           reasons_json: JSON.stringify(cp.reasons),
           forecast_clamped: cp.forecast_clamped,
         },
@@ -139,15 +140,18 @@ function buildCheckpointsGeoJson(
   };
 }
 
+function fmtMetric(val: unknown, unit: string, digits: number): string {
+  if (val === null || val === undefined || val === 'null' || Number.isNaN(Number(val))) {
+    return '—';
+  }
+  return `${Number(val).toFixed(digits)} ${unit}`;
+}
+
 function renderCheckpointPopupHtml(props: Record<string, unknown>): string {
-  const level = String(props.level || 'LOW') as RiskLevel;
-  const meta = RISK_META[level] ?? RISK_META.LOW;
+  const level = String(props.level || 'UNKNOWN') as OverallRiskLevel;
+  const meta = getRiskMeta(level);
   const mile = Number(props.mile ?? 0);
   const eta = String(props.eta ?? '');
-  const wind = Number(props.wind ?? 0);
-  const gust = Number(props.gust ?? 0);
-  const rain = Number(props.rain ?? 0);
-  const snow = Number(props.snow ?? 0);
   const clamped = props.forecast_clamped === true || props.forecast_clamped === 'true';
   const routeLabel = formatRouteLabel(String(props.route_id ?? ''));
 
@@ -181,10 +185,10 @@ function renderCheckpointPopupHtml(props: Record<string, unknown>): string {
       ${clampedHtml}
       <div class="cp-popup-eta">ETA: ${escapeHtml(formatLocalDateTimeWithZone(eta))}</div>
       <div class="cp-popup-grid">
-        <div><span>Wind</span><strong>${wind.toFixed(1)} mph</strong></div>
-        <div><span>Gust</span><strong>${gust.toFixed(1)} mph</strong></div>
-        <div><span>Rain</span><strong>${rain.toFixed(2)} in/hr</strong></div>
-        <div><span>Snow</span><strong>${snow.toFixed(2)} in/hr</strong></div>
+        <div><span>Wind</span><strong>${fmtMetric(props.wind, 'mph', 1)}</strong></div>
+        <div><span>Gust</span><strong>${fmtMetric(props.gust, 'mph', 1)}</strong></div>
+        <div><span>Rain</span><strong>${fmtMetric(props.rain, 'in/hr', 2)}</strong></div>
+        <div><span>Snow</span><strong>${fmtMetric(props.snow, 'in/hr', 2)}</strong></div>
       </div>
       ${reasonsHtml}
     </div>
@@ -199,6 +203,7 @@ export function RouteMap({
   heatmapData,
   heatmapEnabled,
   onRegisterHourUpdater,
+  bottomPanelRef,
 }: RouteMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
@@ -207,14 +212,42 @@ export function RouteMap({
   const onSelectRouteRef = useRef(onSelectRoute);
   const lastFittedRoutesRef = useRef<AnalyzedRoute[] | null>(null);
   const lastHeatmapDataRef = useRef<HeatmapGeoJson | undefined>(undefined);
-  const currentHourRef = useRef(0);
+  const routesRef = useRef<AnalyzedRoute[]>(routes);
+  const userInteractedRef = useRef(false);
 
   useEffect(() => {
     onSelectRouteRef.current = onSelectRoute;
   }, [onSelectRoute]);
 
+  useEffect(() => {
+    routesRef.current = routes;
+  }, [routes]);
+
+  const fitAllRoutes = useCallback(
+    (targetRoutes: AnalyzedRoute[]) => {
+      const map = mapRef.current;
+      if (!map || targetRoutes.length === 0) return;
+      const bounds = new mapboxgl.LngLatBounds();
+      for (const r of targetRoutes) {
+        for (const pt of r.display_geometry) {
+          bounds.extend(pt);
+        }
+      }
+      if (bounds.isEmpty()) return;
+
+      const panelHeight =
+        bottomPanelRef?.current?.getBoundingClientRect().height ?? 110;
+      const bottomPadding = Math.ceil(panelHeight) + 32;
+      map.resize();
+      map.fitBounds(bounds, {
+        padding: { top: 44, right: 44, bottom: bottomPadding, left: 44 },
+        duration: 500,
+      });
+    },
+    [bottomPanelRef],
+  );
+
   const applyHourStyle = useCallback((hour: number) => {
-    currentHourRef.current = hour;
     const map = mapRef.current;
     if (!map || !map.getLayer(HEATMAP_LAYER_ID)) return;
     const prop = `r${Math.max(0, Math.min(48, Math.round(hour)))}`;
@@ -226,6 +259,19 @@ export function RouteMap({
   useEffect(() => {
     onRegisterHourUpdater?.(applyHourStyle);
   }, [onRegisterHourUpdater, applyHourStyle]);
+
+  // Re-fit bounds cleanly if the bottom panel resizes (e.g. legend toggle or slider mount)
+  useEffect(() => {
+    const el = bottomPanelRef?.current;
+    if (!el || !mapReady || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (!userInteractedRef.current && routesRef.current.length > 0) {
+        fitAllRoutes(routesRef.current);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [bottomPanelRef, mapReady, fitAllRoutes]);
 
   // Create Mapbox GL map once on mount; never rebuild on re-render
   useEffect(() => {
@@ -243,6 +289,15 @@ export function RouteMap({
     map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), 'top-right');
     mapRef.current = map;
 
+    map.on('dragstart', () => {
+      userInteractedRef.current = true;
+    });
+    map.on('zoomstart', (e) => {
+      if (e.originalEvent) {
+        userInteractedRef.current = true;
+      }
+    });
+
     map.on('load', () => {
       map.addSource(HEATMAP_SOURCE_ID, {
         type: 'geojson',
@@ -259,7 +314,6 @@ export function RouteMap({
         data: { type: 'FeatureCollection', features: [] },
       });
 
-      // Blurred circle layer underneath route lines & checkpoints; higher risk sorted on top
       map.addLayer({
         id: HEATMAP_LAYER_ID,
         type: 'circle',
@@ -394,21 +448,10 @@ export function RouteMap({
 
     if (routes.length > 0 && lastFittedRoutesRef.current !== routes) {
       lastFittedRoutesRef.current = routes;
-      const bounds = new mapboxgl.LngLatBounds();
-      for (const r of routes) {
-        for (const pt of r.display_geometry) {
-          bounds.extend(pt);
-        }
-      }
-      if (!bounds.isEmpty()) {
-        map.resize();
-        map.fitBounds(bounds, {
-          padding: { top: 48, right: 48, bottom: 155, left: 48 },
-          duration: 600,
-        });
-      }
+      userInteractedRef.current = false;
+      fitAllRoutes(routes);
     }
-  }, [routes, recommendedRouteId, selectedRouteId, mapReady]);
+  }, [routes, recommendedRouteId, selectedRouteId, mapReady, fitAllRoutes]);
 
   // Update heatmap GeoJSON source via setData ONLY when new heatmapData arrives
   useEffect(() => {

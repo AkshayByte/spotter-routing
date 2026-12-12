@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 from unittest.mock import MagicMock
 import pytest
+import requests
 from django.core.cache import cache
 
 from routing.services.weather import (
@@ -96,8 +97,13 @@ def test_fetch_hourly_batch_single_dict_and_error():
     assert res[0].wind_mph == (12.0,)
 
     cache.clear()
-    session.get.return_value = _mock_response(503, text="Service Unavailable")
-    with pytest.raises(WeatherError):
+    session.get.return_value = _mock_response(429, text="Too Many Requests")
+    with pytest.raises(WeatherError, match="429"):
+        fetch_hourly_batch([(40.0, -74.0)], session=session)
+
+    cache.clear()
+    session.get.side_effect = requests.Timeout("timed out")
+    with pytest.raises(WeatherError, match="timed out"):
         fetch_hourly_batch([(40.0, -74.0)], session=session)
 
 

@@ -1,6 +1,11 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, analyzeRoutes, fetchHeatmap } from './api/client';
+import {
+  ApiError,
+  analyzeRoutes,
+  fetchHeatmap,
+  pingHealth,
+} from './api/client';
 import { HeatmapControls } from './components/HeatmapControls';
 import { RiskLegend } from './components/RiskLegend';
 import { RouteForm } from './components/RouteForm';
@@ -36,11 +41,23 @@ export default function App() {
   const [heatmapEnabled, setHeatmapEnabled] = useState<boolean>(true);
   const [heatmapKey, setHeatmapKey] = useState<number>(0);
   const hourUpdaterRef = useRef<((hour: number) => void) | null>(null);
+  const bottomPanelRef = useRef<HTMLDivElement>(null);
+
+  // Wake sleeping backend (e.g. Render free tier) on page load
+  useEffect(() => {
+    const controller = new AbortController();
+    void pingHealth(controller.signal).catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   const mutation = useMutation({
     mutationFn: analyzeRoutes,
     onSuccess: (res, variables) => {
-      setSelectedRouteId(res.recommended_route_id);
+      setSelectedRouteId(res.recommended_route_id ?? res.routes[0]?.route_id ?? null);
+      if (res.weather_unavailable) {
+        setHeatmapInput(null);
+        return;
+      }
       setHeatmapKey((k) => k + 1);
       setHeatmapInput({
         geometries: res.routes.map((r) => r.display_geometry),
@@ -111,7 +128,7 @@ export default function App() {
     selectedRouteId &&
     activeData?.routes.some((r) => r.route_id === selectedRouteId)
       ? selectedRouteId
-      : activeData?.recommended_route_id ?? null;
+      : activeData?.recommended_route_id ?? activeData?.routes[0]?.route_id ?? null;
 
   return (
     <div className="app-shell">
@@ -160,26 +177,36 @@ export default function App() {
       <main className="map-pane">
         <RouteMap
           routes={activeData?.routes ?? []}
-          recommendedRouteId={activeData?.recommended_route_id ?? null}
+          recommendedRouteId={
+            activeData?.weather_unavailable
+              ? null
+              : activeData?.recommended_route_id ?? null
+          }
           selectedRouteId={effectiveSelectedRouteId}
           onSelectRoute={setSelectedRouteId}
-          heatmapData={heatmapQuery.data}
+          heatmapData={activeData?.weather_unavailable ? undefined : heatmapQuery.data}
           heatmapEnabled={heatmapEnabled}
           onRegisterHourUpdater={handleRegisterHourUpdater}
+          bottomPanelRef={bottomPanelRef}
         />
 
         <div className="legend-overlay">
-          <HeatmapControls
-            key={heatmapKey}
-            departureIso={heatmapInput?.departure_iso ?? null}
-            hasHeatmap={Boolean(heatmapQuery.data)}
-            isLoading={heatmapQuery.isFetching}
-            isError={heatmapQuery.isError}
-            enabled={heatmapEnabled}
-            onToggleEnabled={() => setHeatmapEnabled((prev) => !prev)}
-            onHourChange={handleHourChange}
-          />
-          <RiskLegend anyClamped={activeData?.any_forecast_clamped} />
+          <div className="bottom-panel" ref={bottomPanelRef}>
+            <HeatmapControls
+              key={heatmapKey}
+              departureIso={heatmapInput?.departure_iso ?? null}
+              hasHeatmap={Boolean(heatmapQuery.data)}
+              isLoading={heatmapQuery.isFetching}
+              isError={heatmapQuery.isError}
+              enabled={heatmapEnabled}
+              onToggleEnabled={() => setHeatmapEnabled((prev) => !prev)}
+              onHourChange={handleHourChange}
+            />
+            <RiskLegend
+              anyClamped={activeData?.any_forecast_clamped}
+              embedded
+            />
+          </div>
         </div>
       </main>
     </div>

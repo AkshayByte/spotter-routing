@@ -67,9 +67,9 @@ export function RouteList({
     );
   }
 
-  const allNoTravel = data.routes.every(
-    (r) => (r.miles_by_level.NO_TRAVEL ?? 0) > 0,
-  );
+  const allNoTravel =
+    !data.weather_unavailable &&
+    data.routes.every((r) => (r.miles_by_level?.NO_TRAVEL ?? 0) > 0);
 
   return (
     <>
@@ -101,16 +101,26 @@ export function RouteList({
           </div>
         )}
 
-        <div className="recommendation-banner">
-          <div className="rec-banner-head">
-            <span className="rec-pill">Recommended</span>
-            <strong>{formatRouteLabel(data.recommended_route_id)}</strong>
-            {data.scenario === 'storm' && (
-              <span className="storm-pill">Demo Storm Active</span>
-            )}
+        {data.weather_unavailable ? (
+          <div className="state-card warn-banner" role="alert">
+            <strong>Weather unavailable:</strong> {data.explanation}
           </div>
-          <p className="rec-explanation">{data.explanation}</p>
-        </div>
+        ) : (
+          <div className="recommendation-banner">
+            <div className="rec-banner-head">
+              <span className="rec-pill">Recommended</span>
+              <strong>
+                {data.recommended_route_id
+                  ? formatRouteLabel(data.recommended_route_id)
+                  : 'None'}
+              </strong>
+              {data.scenario === 'storm' && (
+                <span className="storm-pill">Demo Storm Active</span>
+              )}
+            </div>
+            <p className="rec-explanation">{data.explanation}</p>
+          </div>
+        )}
       </div>
 
       <div className="results-cards">
@@ -119,7 +129,10 @@ export function RouteList({
             <RouteCard
               key={route.route_id}
               route={route}
-              isRecommended={route.route_id === data.recommended_route_id}
+              isRecommended={
+                !data.weather_unavailable &&
+                route.route_id === data.recommended_route_id
+              }
               isSelected={route.route_id === selectedRouteId}
               onSelect={() => onSelectRoute(route.route_id)}
             />

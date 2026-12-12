@@ -42,6 +42,16 @@ function normalizeFieldErrors(
   return out;
 }
 
+export async function pingHealth(
+  signal?: AbortSignal,
+): Promise<{ status: string }> {
+  const resp = await fetch(`${API_BASE_URL}/api/health`, { signal });
+  if (!resp.ok) {
+    throw new ApiError(`Health check failed (${resp.status})`, resp.status);
+  }
+  return (await resp.json()) as { status: string };
+}
+
 export async function fetchGeocode(
   query: string,
   signal?: AbortSignal,

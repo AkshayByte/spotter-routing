@@ -1,13 +1,13 @@
-import { RISK_META } from '../constants/risk';
-import type { RiskLevel } from '../types/routing';
+import { getRiskMeta } from '../constants/risk';
+import type { OverallRiskLevel } from '../types/routing';
 
 interface RiskBadgeProps {
-  level: RiskLevel;
+  level: OverallRiskLevel;
   suffix?: string;
 }
 
 export function RiskBadge({ level, suffix }: RiskBadgeProps) {
-  const meta = RISK_META[level];
+  const meta = getRiskMeta(level);
   return (
     <span
       className="risk-badge"

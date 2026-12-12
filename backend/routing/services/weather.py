@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Sequence
 
+import requests
 from django.core.cache import cache
 
 from routing.services.http import DEFAULT_TIMEOUT_S, build_retry_session
@@ -162,7 +163,10 @@ def fetch_hourly_batch(
                 "timezone": "UTC",
                 **time_params,
             }
-            resp = chunk_session.get(OPEN_METEO_URL, params=params, timeout=DEFAULT_TIMEOUT_S)
+            try:
+                resp = chunk_session.get(OPEN_METEO_URL, params=params, timeout=DEFAULT_TIMEOUT_S)
+            except requests.RequestException as exc:
+                raise WeatherError(f"Open-Meteo request failed: {exc}") from exc
             if resp.status_code >= 400:
                 raise WeatherError(f"Open-Meteo failed ({resp.status_code}): {resp.text[:200]}")
 

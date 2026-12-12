@@ -1,5 +1,7 @@
 export type RiskLevel = 'LOW' | 'MODERATE' | 'HIGH' | 'SEVERE' | 'NO_TRAVEL';
 
+export type OverallRiskLevel = RiskLevel | 'UNKNOWN';
+
 export type SpacingMi = 10 | 25 | 50;
 
 export type Scenario = 'live' | 'storm';
@@ -23,12 +25,12 @@ export interface Checkpoint {
   lng: number;
   mile: number;
   eta: string;
-  wind: number;
-  gust: number;
-  rain: number;
-  snow: number;
-  level: RiskLevel;
-  risk: number;
+  wind: number | null;
+  gust: number | null;
+  rain: number | null;
+  snow: number | null;
+  level: OverallRiskLevel;
+  risk: number | null;
   reasons: string[];
   forecast_clamped: boolean;
 }
@@ -38,15 +40,15 @@ export interface RouteSummary {
   duration_s: number;
   eta_iso: string;
   synthesized: boolean;
-  overall_level: RiskLevel;
+  overall_level: OverallRiskLevel;
 }
 
 export interface AnalyzedRoute {
   route_id: string;
   summary: RouteSummary;
   display_geometry: [number, number][];
-  miles_by_level: Record<RiskLevel, number>;
-  avg_risk: number;
+  miles_by_level: Record<RiskLevel, number> | null;
+  avg_risk: number | null;
   checkpoints: Checkpoint[];
 }
 
@@ -61,9 +63,10 @@ export interface AnalyzeRequest {
 
 export interface AnalyzeResponse {
   routes: AnalyzedRoute[];
-  recommended_route_id: string;
+  recommended_route_id: string | null;
   explanation: string;
   any_forecast_clamped: boolean;
+  weather_unavailable: boolean;
   scenario: Scenario;
 }
 

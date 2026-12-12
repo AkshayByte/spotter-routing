@@ -203,12 +203,64 @@ def _apply_storm_overlay(
 
 
 def _calm_fallback_series(departure_utc: datetime) -> HourlySeries:
-    """Used only if Open-Meteo is unreachable during a synthetic storm demo."""
+    """Zero-weather baseline used when Open-Meteo is unreachable during a synthetic storm demo."""
     times = tuple(departure_utc + timedelta(hours=h) for h in range(120))
     zeros = tuple(0.0 for _ in times)
-    winds = tuple(8.0 for _ in times)
-    gusts = tuple(12.0 for _ in times)
-    return HourlySeries(times=times, wind_mph=winds, gust_mph=gusts, rain_in_hr=zeros, snow_in_hr=zeros)
+    return HourlySeries(times=times, wind_mph=zeros, gust_mph=zeros, rain_in_hr=zeros, snow_in_hr=zeros)
+
+
+def _weather_unavailable_response(
+    routes: list[RouteData],
+    route_checkpoints_meta: list[list[tuple[float, float, float, datetime]]],
+    departure_utc: datetime,
+    scenario: str,
+) -> dict:
+    """Return routes without risk scoring or recommendation when live weather fails."""
+    route_payloads: list[dict] = []
+    for route, pts in zip(routes, route_checkpoints_meta):
+        cp_dicts = [
+            {
+                "lat": round(lat, 5),
+                "lng": round(lng, 5),
+                "mile": round(mile, 2),
+                "eta": eta.isoformat(),
+                "wind": None,
+                "gust": None,
+                "rain": None,
+                "snow": None,
+                "level": "UNKNOWN",
+                "risk": None,
+                "reasons": ["Weather forecast unavailable"],
+                "forecast_clamped": False,
+            }
+            for mile, lat, lng, eta in pts
+        ]
+        eta_final = departure_utc + timedelta(seconds=route.duration_s)
+        route_payloads.append(
+            {
+                "route_id": route.route_id,
+                "summary": {
+                    "distance_mi": round(route.distance_mi, 1),
+                    "duration_s": round(route.duration_s, 1),
+                    "eta_iso": eta_final.isoformat(),
+                    "synthesized": route.synthesized,
+                    "overall_level": "UNKNOWN",
+                },
+                "display_geometry": simplify_douglas_peucker(route.geometry, max_points=1500),
+                "miles_by_level": None,
+                "avg_risk": None,
+                "checkpoints": cp_dicts,
+            }
+        )
+
+    return {
+        "routes": route_payloads,
+        "recommended_route_id": None,
+        "explanation": "Weather unavailable; live forecast could not be loaded. Routes shown without risk scoring or a recommendation.",
+        "any_forecast_clamped": False,
+        "weather_unavailable": True,
+        "scenario": scenario,
+    }
 
 
 def analyze_routes(
@@ -245,7 +297,7 @@ def analyze_routes(
             fallback = _calm_fallback_series(departure_utc.replace(minute=0, second=0, microsecond=0))
             series_list = [fallback] * len(all_coords)
         else:
-            raise
+            return _weather_unavailable_response(routes, route_checkpoints_meta, departure_utc, scenario)
 
     storm_cells = _storm_cells(routes) if scenario == "storm" else None
 
@@ -320,6 +372,7 @@ def analyze_routes(
         "recommended_route_id": best_stats.route_id,
         "explanation": explanation,
         "any_forecast_clamped": any_clamped,
+        "weather_unavailable": False,
         "scenario": scenario,
     }
 
