@@ -76,34 +76,36 @@ export default function App() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <header className="app-header">
-          <div className="brand-row">
-            <span className="brand-badge">Spotter</span>
-            <h1>Route Weather Risk</h1>
-          </div>
-          <p className="brand-sub">
-            Compare weather severity &amp; wind-load rules across alternative truck corridors.
-          </p>
-        </header>
+        <div className="sidebar-header-form">
+          <header className="app-header">
+            <div className="brand-row">
+              <span className="brand-badge">Spotter</span>
+              <h1>Route Weather Risk</h1>
+            </div>
+            <p className="brand-sub">
+              Compare weather severity &amp; wind-load rules across alternative truck corridors.
+            </p>
+          </header>
 
-        <RouteForm
-          origin={origin}
-          destination={destination}
-          departureLocal={departureLocal}
-          loadLb={loadLb}
-          spacingMi={spacingMi}
-          scenario={scenario}
-          onOriginChange={setOrigin}
-          onDestinationChange={setDestination}
-          onDepartureLocalChange={setDepartureLocal}
-          onLoadLbChange={setLoadLb}
-          onSpacingMiChange={setSpacingMi}
-          onScenarioChange={setScenario}
-          onSubmit={handleAnalyze}
-          isSubmitting={mutation.isPending}
-          elapsedSeconds={elapsedSeconds}
-          fieldErrors={fieldErrors}
-        />
+          <RouteForm
+            origin={origin}
+            destination={destination}
+            departureLocal={departureLocal}
+            loadLb={loadLb}
+            spacingMi={spacingMi}
+            scenario={scenario}
+            onOriginChange={setOrigin}
+            onDestinationChange={setDestination}
+            onDepartureLocalChange={setDepartureLocal}
+            onLoadLbChange={setLoadLb}
+            onSpacingMiChange={setSpacingMi}
+            onScenarioChange={setScenario}
+            onSubmit={handleAnalyze}
+            isSubmitting={mutation.isPending}
+            elapsedSeconds={elapsedSeconds}
+            fieldErrors={fieldErrors}
+          />
+        </div>
 
         <RouteList
           data={activeData}

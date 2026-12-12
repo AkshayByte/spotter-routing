@@ -8,6 +8,8 @@ import { formatLocalDateTimeWithZone, formatRouteLabel } from '../utils/format';
 const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined;
 const ROUTES_SOURCE_ID = 'routes-source';
 const CHECKPOINTS_SOURCE_ID = 'checkpoints-source';
+const SELECTED_ROUTE_COLOR = '#1e3a8a';
+const UNSELECTED_ROUTE_COLOR = '#94a3b8';
 
 interface RouteMapProps {
   routes: AnalyzedRoute[];
@@ -40,17 +42,15 @@ function buildRoutesGeoJson(
   return {
     type: 'FeatureCollection',
     features: ordered.map((route) => {
-      const meta = RISK_META[route.summary.overall_level];
       const isSelected = route.route_id === selectedRouteId;
       const isRecommended = route.route_id === recommendedRouteId;
       return {
         type: 'Feature',
         properties: {
           route_id: route.route_id,
-          color: meta.color,
+          color: isSelected ? SELECTED_ROUTE_COLOR : UNSELECTED_ROUTE_COLOR,
           is_selected: isSelected ? 1 : 0,
           is_recommended: isRecommended ? 1 : 0,
-          sort_rank: isSelected ? 2 : isRecommended ? 1 : 0,
         },
         geometry: {
           type: 'LineString',
@@ -66,38 +66,42 @@ function buildCheckpointsGeoJson(
   selectedRouteId: string | null,
   recommendedRouteId: string | null,
 ): GeoJSON.FeatureCollection<GeoJSON.Point> {
-  const activeRoute =
-    routes.find((r) => r.route_id === selectedRouteId) ??
-    routes.find((r) => r.route_id === recommendedRouteId) ??
-    routes[0];
+  const activeId = selectedRouteId ?? recommendedRouteId ?? routes[0]?.route_id ?? null;
 
-  if (!activeRoute) {
-    return { type: 'FeatureCollection', features: [] };
-  }
+  // Draw unselected routes' checkpoints first and selected route's checkpoints on top
+  const orderedRoutes = [...routes].sort((a, b) => {
+    const aSel = a.route_id === activeId ? 1 : 0;
+    const bSel = b.route_id === activeId ? 1 : 0;
+    return aSel - bSel;
+  });
 
   return {
     type: 'FeatureCollection',
-    features: activeRoute.checkpoints.map((cp: Checkpoint, idx: number) => ({
-      type: 'Feature',
-      properties: {
-        id: `${activeRoute.route_id}-${idx}`,
-        route_id: activeRoute.route_id,
-        mile: cp.mile,
-        eta: cp.eta,
-        wind: cp.wind,
-        gust: cp.gust,
-        rain: cp.rain,
-        snow: cp.snow,
-        level: cp.level,
-        color: RISK_META[cp.level].color,
-        reasons_json: JSON.stringify(cp.reasons),
-        forecast_clamped: cp.forecast_clamped,
-      },
-      geometry: {
-        type: 'Point',
-        coordinates: [cp.lng, cp.lat],
-      },
-    })),
+    features: orderedRoutes.flatMap((route) => {
+      const isSelected = route.route_id === activeId ? 1 : 0;
+      return route.checkpoints.map((cp: Checkpoint, idx: number) => ({
+        type: 'Feature' as const,
+        properties: {
+          id: `${route.route_id}-${idx}`,
+          route_id: route.route_id,
+          is_selected: isSelected,
+          mile: cp.mile,
+          eta: cp.eta,
+          wind: cp.wind,
+          gust: cp.gust,
+          rain: cp.rain,
+          snow: cp.snow,
+          level: cp.level,
+          color: RISK_META[cp.level].color,
+          reasons_json: JSON.stringify(cp.reasons),
+          forecast_clamped: cp.forecast_clamped,
+        },
+        geometry: {
+          type: 'Point' as const,
+          coordinates: [cp.lng, cp.lat],
+        },
+      }));
+    }),
   };
 }
 
@@ -197,7 +201,6 @@ export function RouteMap({
         data: { type: 'FeatureCollection', features: [] },
       });
 
-      // Dark halo underneath the selected/recommended route for crisp contrast
       map.addLayer({
         id: 'routes-casing',
         type: 'line',
@@ -207,23 +210,9 @@ export function RouteMap({
           'line-cap': 'round',
         },
         paint: {
-          'line-color': '#0f172a',
-          'line-width': [
-            'case',
-            ['==', ['get', 'is_selected'], 1],
-            9,
-            ['==', ['get', 'is_recommended'], 1],
-            7.5,
-            0,
-          ],
-          'line-opacity': [
-            'case',
-            ['==', ['get', 'is_selected'], 1],
-            0.35,
-            ['==', ['get', 'is_recommended'], 1],
-            0.2,
-            0,
-          ],
+          'line-color': '#ffffff',
+          'line-width': ['case', ['==', ['get', 'is_selected'], 1], 8.5, 0],
+          'line-opacity': ['case', ['==', ['get', 'is_selected'], 1], 0.85, 0],
         },
       });
 
@@ -237,22 +226,8 @@ export function RouteMap({
         },
         paint: {
           'line-color': ['get', 'color'],
-          'line-width': [
-            'case',
-            ['==', ['get', 'is_selected'], 1],
-            6,
-            ['==', ['get', 'is_recommended'], 1],
-            5,
-            3,
-          ],
-          'line-opacity': [
-            'case',
-            ['==', ['get', 'is_selected'], 1],
-            0.95,
-            ['==', ['get', 'is_recommended'], 1],
-            0.85,
-            0.48,
-          ],
+          'line-width': ['case', ['==', ['get', 'is_selected'], 1], 5.5, 3.25],
+          'line-opacity': ['case', ['==', ['get', 'is_selected'], 1], 0.95, 0.58],
         },
       });
 
@@ -261,10 +236,12 @@ export function RouteMap({
         type: 'circle',
         source: CHECKPOINTS_SOURCE_ID,
         paint: {
-          'circle-radius': 6,
+          'circle-radius': ['case', ['==', ['get', 'is_selected'], 1], 6.5, 4],
           'circle-color': ['get', 'color'],
+          'circle-opacity': ['case', ['==', ['get', 'is_selected'], 1], 0.98, 0.45],
           'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 2,
+          'circle-stroke-width': ['case', ['==', ['get', 'is_selected'], 1], 2, 1],
+          'circle-stroke-opacity': ['case', ['==', ['get', 'is_selected'], 1], 1, 0.5],
         },
       });
 
@@ -340,7 +317,11 @@ export function RouteMap({
         }
       }
       if (!bounds.isEmpty()) {
-        map.fitBounds(bounds, { padding: 56, duration: 600 });
+        map.resize();
+        map.fitBounds(bounds, {
+          padding: { top: 48, right: 48, bottom: 145, left: 48 },
+          duration: 600,
+        });
       }
     }
   }, [routes, recommendedRouteId, selectedRouteId, mapReady]);

@@ -48,7 +48,7 @@ export function RouteCard({
           <span className="metric-value">{formatDuration(summary.duration_s)}</span>
         </div>
         <div>
-          <span className="metric-label">Avg Risk</span>
+          <span className="metric-label">Avg risk (0–4)</span>
           <span className="metric-value">{avg_risk.toFixed(2)}</span>
         </div>
       </div>

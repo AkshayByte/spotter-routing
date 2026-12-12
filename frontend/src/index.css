@@ -307,11 +307,12 @@ body,
   cursor: not-allowed;
 }
 
-.results-stack,
-.loading-stack {
+.sidebar-header-form,
+.results-meta,
+.results-cards {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .loading-banner {
@@ -639,8 +640,31 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 6px;
   flex-wrap: wrap;
+}
+
+.legend-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: #334155;
+}
+
+.legend-chevron {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.legend-items {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
 }
 
 .legend-title {
@@ -659,12 +683,6 @@ body,
   border: 1px solid #fcd34d;
   font-size: 0.72rem;
   font-weight: 600;
-}
-
-.legend-items {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
 }
 
 .legend-item {
@@ -754,21 +772,39 @@ body,
 
 @media (max-width: 900px) {
   .app-shell {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto auto;
+    display: flex;
+    flex-direction: column;
     height: auto;
     overflow: visible;
   }
 
   .sidebar {
-    border-right: none;
+    display: contents;
+  }
+
+  .sidebar-header-form {
+    order: 1;
+    padding: 16px 16px 10px;
+    background: #ffffff;
+  }
+
+  .results-meta {
+    order: 2;
+    padding: 0 16px 12px;
+    background: #ffffff;
     border-bottom: 1px solid #e2e8f0;
-    overflow-y: visible;
   }
 
   .map-pane {
+    order: 3;
     height: 60vh;
-    min-height: 380px;
+    min-height: 360px;
+  }
+
+  .results-cards {
+    order: 4;
+    padding: 14px 16px 24px;
+    background: #f8fafc;
   }
 
   .legend-hint {

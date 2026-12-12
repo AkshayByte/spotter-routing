@@ -53,7 +53,7 @@ export const RISK_META: Record<RiskLevel, RiskVisualMeta> = {
     bg: '#fee2e2',
     border: '#fca5a5',
     text: '#991b1b',
-    summary: 'Wind 45–54 (or 35–44 + >40k lb), rain 0.50–1.00"',
+    summary: 'Wind 45–54 (or 35–44 + >40k lb), rain 0.50–1.00", snow 2.0–3.0"',
   },
   NO_TRAVEL: {
     level: 'NO_TRAVEL',
