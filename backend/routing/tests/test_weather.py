@@ -176,3 +176,34 @@ def test_departure_1800_utc_20h_trip_window_counted_from_departure_hour():
     for offset_h in (0, 10, 20):
         sample = interpolate_weather(series, dep + timedelta(hours=offset_h))
         assert sample.clamped is False
+
+
+def test_fetch_hourly_batch_chunks_large_coordinate_lists():
+    coords = [(30.0 + i * 0.1, -90.0) for i in range(150)]
+    dep = datetime(2026, 12, 12, 8, 0, tzinfo=timezone.utc)
+
+    def _side_effect(url, params=None, timeout=None):
+        lats = params["latitude"].split(",")
+        items = [
+            {
+                "hourly": {
+                    "time": ["2026-12-12T08:00"],
+                    "wind_speed_10m": [float(lat)],
+                    "wind_gusts_10m": [0.0],
+                    "rain": [0.0],
+                    "showers": [0.0],
+                    "snowfall": [0.0],
+                }
+            }
+            for lat in lats
+        ]
+        return _mock_response(200, items if len(items) > 1 else items[0])
+
+    session = MagicMock()
+    session.get.side_effect = _side_effect
+
+    res = fetch_hourly_batch(coords, start_date=dep, session=session)
+    assert session.get.call_count == 2  # 100 + 50
+    assert len(res) == 150
+    assert res[0].wind_mph == (30.0,)
+    assert res[149].wind_mph == (44.9,)

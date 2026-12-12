@@ -154,15 +154,16 @@ def recommend(stats: Sequence[RouteStats]) -> tuple[RouteStats, str]:
         return best, "Only one route available."
     runner = ranked[1]
     fastest = min(stats, key=lambda s: s.duration_s)
+    is_fastest = best.duration_s <= fastest.duration_s
     extra_min = round((best.duration_s - fastest.duration_s) / 60)
-    if extra_min <= 0:
+    if is_fastest:
         cmp_route = runner
         cmp_name = "the next best route"
         time_note = "This route is also the fastest."
     else:
         cmp_route = fastest
         cmp_name = "the fastest route"
-        time_note = f"Adds {extra_min} min."
+        time_note = f"Adds {extra_min} min." if extra_min >= 1 else "Adds <1 min."
 
     for label, a, b in (
         ("No Travel miles", best.miles(Risk.NO_TRAVEL), cmp_route.miles(Risk.NO_TRAVEL)),
@@ -182,4 +183,6 @@ def recommend(stats: Sequence[RouteStats]) -> tuple[RouteStats, str]:
             best,
             f"Lower average risk ({best.avg_risk:.3f} vs {cmp_route.avg_risk:.3f}) than {cmp_name}. {time_note}",
         )
-    return best, "Equivalent weather risk; this route is the fastest."
+    if is_fastest:
+        return best, "Equivalent weather risk; this route is the fastest."
+    return best, f"Equivalent weather risk. {time_note}"

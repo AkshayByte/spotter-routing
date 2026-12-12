@@ -12,6 +12,7 @@ from routing.services.http import DEFAULT_TIMEOUT_S, build_retry_session
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 CACHE_TTL_SECONDS = 30 * 60  # 30 minutes
 FORECAST_DAYS = 5
+MAX_COORDS_PER_REQUEST = 100  # Keep Open-Meteo GET query string well under ~2 KB URL limits
 
 
 class WeatherError(RuntimeError):
@@ -146,30 +147,32 @@ def fetch_hourly_batch(
 
     if missing:
         sess = session or build_retry_session()
-        params = {
-            "latitude": ",".join(f"{lat:.1f}" for lat, _ in missing),
-            "longitude": ",".join(f"{lon:.1f}" for _, lon in missing),
-            "hourly": "wind_speed_10m,wind_gusts_10m,rain,showers,snowfall",
-            "wind_speed_unit": "mph",
-            "precipitation_unit": "inch",
-            "timezone": "UTC",
-            **time_params,
-        }
-        resp = sess.get(OPEN_METEO_URL, params=params, timeout=DEFAULT_TIMEOUT_S)
-        if resp.status_code >= 400:
-            raise WeatherError(f"Open-Meteo failed ({resp.status_code}): {resp.text[:200]}")
+        for start_idx in range(0, len(missing), MAX_COORDS_PER_REQUEST):
+            chunk = missing[start_idx : start_idx + MAX_COORDS_PER_REQUEST]
+            params = {
+                "latitude": ",".join(f"{lat:.1f}" for lat, _ in chunk),
+                "longitude": ",".join(f"{lon:.1f}" for _, lon in chunk),
+                "hourly": "wind_speed_10m,wind_gusts_10m,rain,showers,snowfall",
+                "wind_speed_unit": "mph",
+                "precipitation_unit": "inch",
+                "timezone": "UTC",
+                **time_params,
+            }
+            resp = sess.get(OPEN_METEO_URL, params=params, timeout=DEFAULT_TIMEOUT_S)
+            if resp.status_code >= 400:
+                raise WeatherError(f"Open-Meteo failed ({resp.status_code}): {resp.text[:200]}")
 
-        data = resp.json()
-        items = data if isinstance(data, list) else [data]
-        if len(items) != len(missing):
-            raise WeatherError(
-                f"Open-Meteo returned {len(items)} items for {len(missing)} coordinates."
-            )
+            data = resp.json()
+            items = data if isinstance(data, list) else [data]
+            if len(items) != len(chunk):
+                raise WeatherError(
+                    f"Open-Meteo returned {len(items)} items for {len(chunk)} coordinates."
+                )
 
-        for pt, item in zip(missing, items):
-            series = _parse_hourly_payload(item)
-            series_by_rounded[pt] = series
-            cache.set(_cache_key(pt[0], pt[1], window_tag), series, CACHE_TTL_SECONDS)
+            for pt, item in zip(chunk, items):
+                series = _parse_hourly_payload(item)
+                series_by_rounded[pt] = series
+                cache.set(_cache_key(pt[0], pt[1], window_tag), series, CACHE_TTL_SECONDS)
 
     return [series_by_rounded[pt] for pt in rounded_per_point]
 

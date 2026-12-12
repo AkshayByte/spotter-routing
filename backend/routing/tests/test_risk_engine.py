@@ -79,6 +79,24 @@ def test_recommendation_avg_risk_and_fastest_flag():
     assert why == "Lower average risk (0.00 vs 0.50) than the next best route. This route is also the fastest."
 
 
+def test_recommendation_avg_risk_three_decimals_and_never_calls_slower_fastest():
+    # Slower route has avg_risk 0.081, faster route has avg_risk 0.084, no High/Severe miles
+    slower = RouteStats("A", 100, 5100, {Risk.LOW: 91.9, Risk.MODERATE: 8.1}, avg_risk=0.081)
+    faster = RouteStats("B", 100, 3600, {Risk.LOW: 91.6, Risk.MODERATE: 8.4}, avg_risk=0.084)
+    best, why = recommend([faster, slower])
+    assert best.route_id == "A"
+    assert why == "Lower average risk (0.081 vs 0.084) than the fastest route. Adds 25 min."
+    assert "is also the fastest" not in why and "is the fastest" not in why
+
+    # Even when slower by <30 s (rounds to 0 min), must not claim to be the fastest
+    slower_10s = RouteStats("A", 100, 3610, {Risk.LOW: 92.0, Risk.MODERATE: 8.0}, avg_risk=0.080)
+    faster_10s = RouteStats("B", 100, 3600, {Risk.LOW: 91.6, Risk.MODERATE: 8.4}, avg_risk=0.084)
+    best2, why2 = recommend([faster_10s, slower_10s])
+    assert best2.route_id == "A"
+    assert why2 == "Lower average risk (0.080 vs 0.084) than the fastest route. Adds <1 min."
+    assert "the fastest route" in why2 and "is also the fastest" not in why2
+
+
 def test_no_travel_beats_severe_and_flagged_when_universal():
     d = [0, 50, 100]
     a = summarize_route("A", 100, 1, d, [Risk.LOW, Risk.NO_TRAVEL, Risk.LOW])
