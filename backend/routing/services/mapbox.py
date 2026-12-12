@@ -1,14 +1,19 @@
 """Mapbox Geocoding and Directions service with perpendicular via-waypoint fallback."""
 from __future__ import annotations
 
+import hashlib
 import math
 from dataclasses import dataclass
 from typing import Sequence
 from urllib.parse import quote
 
 from django.conf import settings
+from django.core.cache import cache
 
-from routing.services.http import DEFAULT_TIMEOUT_S, build_retry_session
+from routing.services.http import DEFAULT_TIMEOUT_S, get_shared_session
+
+DIRECTIONS_CACHE_TTL_S = 30 * 60
+GEOCODE_CACHE_TTL_S = 30 * 60
 
 METERS_TO_MILES = 0.000621371192
 EARTH_RADIUS_MI = 3958.7613
@@ -108,23 +113,53 @@ def routes_are_too_similar(
     threshold_m: float = 200.0,
     max_overlap: float = 0.90,
 ) -> bool:
-    """Return True if more than max_overlap (90%) of vertices are within threshold_m (~200 m) of the other."""
+    """Return True if more than max_overlap (90%) of vertices are within threshold_m (~200 m) of the other.
+
+    Uses a spatial hash grid (cell size ~= threshold_m) for O(N + M) lookup instead of all-pairs.
+    """
     if not a.geometry or not b.geometry:
         return False
     threshold_mi = threshold_m / METERS_PER_MILE
+    cell_lat = max(threshold_m / 111_195.0, 1e-6)
+
+    def _build_grid(coords: Sequence[Sequence[float]], cell_lng: float) -> dict[tuple[int, int], list[Sequence[float]]]:
+        grid: dict[tuple[int, int], list[Sequence[float]]] = {}
+        for q in coords:
+            key = (math.floor(q[1] / cell_lat), math.floor(q[0] / cell_lng))
+            bucket = grid.get(key)
+            if bucket is None:
+                grid[key] = [q]
+            else:
+                bucket.append(q)
+        return grid
 
     def _overlap_fraction(src: Sequence[Sequence[float]], dst: Sequence[Sequence[float]]) -> float:
         pts = _sample_vertices(src)
+        avg_lat = sum(p[1] for p in pts) / len(pts)
+        cos_lat = max(math.cos(math.radians(avg_lat)), 0.2)
+        cell_lng = cell_lat / cos_lat
+        grid = _build_grid(dst, cell_lng)
+
         matched = 0
         for p in pts:
-            plng, plat = p[0], p[1]
-            for q in dst:
-                # Fast bounding-box reject before haversine (~0.003 deg > 200 m lat)
-                if abs(plat - q[1]) > 0.003 or abs(plng - q[0]) > 0.005:
-                    continue
-                if _haversine_mi(p, q) <= threshold_mi:
-                    matched += 1
+            cy = math.floor(p[1] / cell_lat)
+            cx = math.floor(p[0] / cell_lng)
+            found = False
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    bucket = grid.get((cy + dy, cx + dx))
+                    if not bucket:
+                        continue
+                    for q in bucket:
+                        if _haversine_mi(p, q) <= threshold_mi:
+                            found = True
+                            break
+                    if found:
+                        break
+                if found:
                     break
+            if found:
+                matched += 1
         return matched / len(pts)
 
     return (
@@ -165,8 +200,15 @@ def geocode(
     cleaned = query.strip()
     if not cleaned:
         return []
+    q_hash = hashlib.sha256(cleaned.lower().encode("utf-8")).hexdigest()[:16]
+    cache_key = f"geocode:{limit}:{q_hash}"
+    if session is None and token is None:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
     tok = _get_token(token)
-    sess = session or build_retry_session()
+    sess = session or get_shared_session()
     url = MAPBOX_GEOCODING_URL.format(query=quote(cleaned, safe=""))
     resp = sess.get(
         url,
@@ -194,6 +236,8 @@ def geocode(
                 lat=float(center[1]),
             )
         )
+    if session is None and token is None:
+        cache.set(cache_key, suggestions, GEOCODE_CACHE_TTL_S)
     return suggestions
 
 
@@ -314,11 +358,20 @@ def get_directions(
 ) -> list[RouteData]:
     """Fetch up to 3 distinct driving routes between origin and destination (lng, lat).
 
-    Validates cumulative totals within 0.5% and rejects routes with >90% vertex overlap
-    within ~200 m, synthesizing extra via-waypoint routes as needed.
+    Caches results per (origin, destination) for 30 minutes. Validates cumulative totals
+    within 0.5% and rejects routes with >90% vertex overlap within ~200 m.
     """
+    cache_key = (
+        f"directions:{origin[0]:.4f},{origin[1]:.4f}:"
+        f"{destination[0]:.4f},{destination[1]:.4f}"
+    )
+    if session is None and token is None:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
     tok = _get_token(token)
-    sess = session or build_retry_session()
+    sess = session or get_shared_session()
 
     raw_routes = _fetch_directions([origin, destination], alternatives=True, token=tok, session=sess)
     routes: list[RouteData] = []
@@ -344,4 +397,7 @@ def get_directions(
                 routes.append(rd)
                 break
 
-    return routes[:3]
+    final_routes = routes[:3]
+    if session is None and token is None and final_routes:
+        cache.set(cache_key, final_routes, DIRECTIONS_CACHE_TTL_S)
+    return final_routes

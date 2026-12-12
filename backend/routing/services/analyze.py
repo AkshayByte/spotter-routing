@@ -1,8 +1,13 @@
 """Route weather risk analysis orchestration."""
 from __future__ import annotations
 
+from bisect import bisect_right
+import logging
 import math
+import time
 from datetime import datetime, timedelta, timezone
+
+logger = logging.getLogger(__name__)
 
 from routing.services.mapbox import RouteData, _haversine_mi, geocode, get_directions
 from routing.services.risk_engine import (
@@ -21,25 +26,6 @@ from routing.services.weather import (
 )
 
 
-def _point_segment_dist_sq(p: list[float], a: list[float], b: list[float]) -> float:
-    ax, ay = a[0], a[1]
-    bx, by = b[0], b[1]
-    px, py = p[0], p[1]
-    dx = bx - ax
-    dy = by - ay
-    denom = dx * dx + dy * dy
-    if denom == 0.0:
-        return (px - ax) ** 2 + (py - ay) ** 2
-    t = ((px - ax) * dx + (py - ay) * dy) / denom
-    if t < 0.0:
-        t = 0.0
-    elif t > 1.0:
-        t = 1.0
-    proj_x = ax + t * dx
-    proj_y = ay + t * dy
-    return (px - proj_x) ** 2 + (py - proj_y) ** 2
-
-
 def _dp_pass(coords: list[list[float]], eps: float) -> list[list[float]]:
     n = len(coords)
     if n <= 2:
@@ -55,13 +41,34 @@ def _dp_pass(coords: list[list[float]], eps: float) -> list[list[float]]:
             continue
         a = coords[start]
         b = coords[end]
+        ax, ay = a[0], a[1]
+        dx = b[0] - ax
+        dy = b[1] - ay
+        denom = dx * dx + dy * dy
         max_d_sq = -1.0
         max_idx = -1
-        for i in range(start + 1, end):
-            d_sq = _point_segment_dist_sq(coords[i], a, b)
-            if d_sq > max_d_sq:
-                max_d_sq = d_sq
-                max_idx = i
+        if denom == 0.0:
+            for i in range(start + 1, end):
+                px, py = coords[i]
+                d_sq = (px - ax) ** 2 + (py - ay) ** 2
+                if d_sq > max_d_sq:
+                    max_d_sq = d_sq
+                    max_idx = i
+        else:
+            inv_denom = 1.0 / denom
+            for i in range(start + 1, end):
+                px, py = coords[i]
+                t = ((px - ax) * dx + (py - ay) * dy) * inv_denom
+                if t < 0.0:
+                    t = 0.0
+                elif t > 1.0:
+                    t = 1.0
+                ex = px - (ax + t * dx)
+                ey = py - (ay + t * dy)
+                d_sq = ex * ex + ey * ey
+                if d_sq > max_d_sq:
+                    max_d_sq = d_sq
+                    max_idx = i
         if max_d_sq > eps_sq and max_idx != -1:
             keep[max_idx] = 1
             stack.append((start, max_idx))
@@ -89,18 +96,19 @@ def simplify_douglas_peucker(coords: list[list[float]], max_points: int = 1500) 
     if len(best) > max_points:
         return best[: max_points - 1] + [list(coords[-1])]
 
-    # Refine briefly toward max_points without descending into O(n^2) micro-jitter tolerances
-    min_refine_eps = max(hi_eps * 0.25, 1e-4)
-    for _ in range(4):
-        mid = (lo_eps + hi_eps) / 2.0
-        if mid < min_refine_eps:
-            break
-        candidate = _dp_pass(coords, mid)
-        if len(candidate) <= max_points:
-            best = candidate
-            hi_eps = mid
-        else:
-            lo_eps = mid
+    # Skip extra refinement passes when already within 40%-100% of max_points
+    if len(best) < int(max_points * 0.4):
+        min_refine_eps = max(hi_eps * 0.25, 1e-4)
+        for _ in range(2):
+            mid = (lo_eps + hi_eps) / 2.0
+            if mid < min_refine_eps:
+                break
+            candidate = _dp_pass(coords, mid)
+            if len(candidate) <= max_points:
+                best = candidate
+                hi_eps = mid
+            else:
+                lo_eps = mid
     return best
 
 
@@ -126,14 +134,8 @@ def locate_at_distance(route: RouteData, target_mi: float) -> tuple[float, float
     if target_mi >= dists[-1]:
         return (coords[-1][1], coords[-1][0], durs[-1])
 
-    # Binary search for segment [i, i+1] bracketing target_mi
-    lo, hi = 0, len(dists) - 1
-    while lo + 1 < hi:
-        mid = (lo + hi) // 2
-        if dists[mid] <= target_mi:
-            lo = mid
-        else:
-            hi = mid
+    # Binary search via C bisect for segment [lo, lo+1] bracketing target_mi
+    lo = min(max(bisect_right(dists, target_mi) - 1, 0), len(dists) - 2)
 
     d0, d1 = dists[lo], dists[lo + 1]
     span = d1 - d0
@@ -275,6 +277,7 @@ def analyze_routes(
         raise ValueError("No routes available to analyze.")
 
     # 1. Build checkpoint geometry + ETAs for every route
+    t_cp0 = time.perf_counter()
     route_checkpoints_meta: list[list[tuple[float, float, float, datetime]]] = []
     all_coords: list[tuple[float, float]] = []
 
@@ -287,8 +290,10 @@ def analyze_routes(
             pts.append((d, lat, lng, eta))
             all_coords.append((lat, lng))
         route_checkpoints_meta.append(pts)
+    checkpoints_s = time.perf_counter() - t_cp0
 
     # 2. Batch ONE weather request for all checkpoints across all routes (counted from departure hour)
+    t_w0 = time.perf_counter()
     departure_utc = departure_utc.astimezone(timezone.utc)
     try:
         series_list = fetch_hourly_batch(all_coords, start_date=departure_utc)
@@ -297,8 +302,17 @@ def analyze_routes(
             fallback = _calm_fallback_series(departure_utc.replace(minute=0, second=0, microsecond=0))
             series_list = [fallback] * len(all_coords)
         else:
+            weather_s = time.perf_counter() - t_w0
+            logger.info(
+                "analyze_routes_timing checkpoints=%.3fs weather=%.3fs status=weather_unavailable scenario=%s",
+                checkpoints_s,
+                weather_s,
+                scenario,
+            )
             return _weather_unavailable_response(routes, route_checkpoints_meta, departure_utc, scenario)
+    weather_s = time.perf_counter() - t_w0
 
+    t_a0 = time.perf_counter()
     storm_cells = _storm_cells(routes) if scenario == "storm" else None
 
     # 3. Interpolate weather, assess risk, summarize routes
@@ -367,6 +381,15 @@ def analyze_routes(
         )
 
     best_stats, explanation = recommend(stats_list)
+    assess_simplify_s = time.perf_counter() - t_a0
+    logger.info(
+        "analyze_routes_timing checkpoints=%.3fs weather=%.3fs assess_simplify=%.3fs points=%d scenario=%s",
+        checkpoints_s,
+        weather_s,
+        assess_simplify_s,
+        len(all_coords),
+        scenario,
+    )
     return {
         "routes": route_payloads,
         "recommended_route_id": best_stats.route_id,
@@ -379,17 +402,32 @@ def analyze_routes(
 
 def run_analyze(validated_data: dict) -> dict:
     """Resolve locations, fetch directions, and run route weather risk analysis."""
+    t_start = time.perf_counter()
     origin_coords = resolve_location(validated_data["origin"])
     dest_coords = resolve_location(validated_data["destination"])
+    geocode_s = time.perf_counter() - t_start
 
     if _haversine_mi(origin_coords, dest_coords) < 0.1:
         raise ValueError("Origin and destination are too close to route.")
 
+    t_dir = time.perf_counter()
     routes = get_directions(origin_coords, dest_coords)
-    return analyze_routes(
+    directions_s = time.perf_counter() - t_dir
+
+    result = analyze_routes(
         routes=routes,
         departure_utc=validated_data["departure_iso"],
         load_lb=validated_data["load_lb"],
         spacing_mi=int(validated_data["spacing_mi"]),
         scenario=validated_data["scenario"],
     )
+    total_s = time.perf_counter() - t_start
+    logger.info(
+        "run_analyze_timing geocode=%.3fs directions=%.3fs total=%.3fs routes=%d scenario=%s",
+        geocode_s,
+        directions_s,
+        total_s,
+        len(routes),
+        validated_data["scenario"],
+    )
+    return result

@@ -1,6 +1,7 @@
 """Open-Meteo batched hourly weather client with 0.1-deg + start_date caching and linear interpolation."""
 from __future__ import annotations
 
+from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -9,7 +10,7 @@ from typing import Sequence
 import requests
 from django.core.cache import cache
 
-from routing.services.http import DEFAULT_TIMEOUT_S, build_retry_session
+from routing.services.http import DEFAULT_TIMEOUT_S, get_shared_session
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 CACHE_TTL_SECONDS = 30 * 60  # 30 minutes
@@ -180,10 +181,10 @@ def fetch_hourly_batch(
 
         if len(chunks) > 1 and session is None:
             with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as pool:
-                futures = [pool.submit(_fetch_chunk, ch, build_retry_session()) for ch in chunks]
+                futures = [pool.submit(_fetch_chunk, ch, get_shared_session()) for ch in chunks]
                 chunk_results = [fut.result() for fut in futures]
         else:
-            sess = session or build_retry_session()
+            sess = session or get_shared_session()
             chunk_results = [_fetch_chunk(ch, sess) for ch in chunks]
 
         for pairs in chunk_results:
@@ -223,14 +224,8 @@ def interpolate_weather(series: HourlySeries, target_utc: datetime) -> WeatherSa
             clamped=dt > times[-1],
         )
 
-    # Find bracketing index i such that times[i] <= dt <= times[i + 1]
-    lo, hi = 0, len(times) - 1
-    while lo + 1 < hi:
-        mid = (lo + hi) // 2
-        if times[mid] <= dt:
-            lo = mid
-        else:
-            hi = mid
+    # Find bracketing index lo such that times[lo] <= dt <= times[lo + 1]
+    lo = min(max(bisect_right(times, dt) - 1, 0), len(times) - 2)
 
     t0, t1 = times[lo], times[lo + 1]
     span = (t1 - t0).total_seconds()

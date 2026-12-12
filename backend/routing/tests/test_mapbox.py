@@ -233,3 +233,36 @@ def test_routes_are_too_similar_rejects_near_duplicate_and_synthesizes_another()
     assert routes[0].synthesized is False
     assert routes[1].synthesized is True
     assert routes[2].synthesized is True
+
+
+def test_get_directions_caches_for_30_min_and_retry_ignores_retry_after(monkeypatch):
+    from django.core.cache import cache
+    from routing.services.http import build_retry_session
+
+    cache.clear()
+    sess = build_retry_session()
+    adapter = sess.get_adapter("https://")
+    assert adapter.max_retries.respect_retry_after_header is False
+
+    raw = {
+        "distance": 100_000,
+        "duration": 3600,
+        "geometry": {"coordinates": [[-87.6, 41.8], [-88.3, 41.9], [-89.0, 41.8]]},
+        "legs": [],
+    }
+    mock_sess = MagicMock()
+    mock_sess.get.return_value = _mock_response(200, {"code": "Ok", "routes": [raw, raw, raw]})
+    # Distinct alternatives so 1 HTTP call returns 3 unique routes
+    r1 = {**raw, "geometry": {"coordinates": [[-87.6, 41.8], [-88.3, 41.8], [-89.0, 41.8]]}}
+    r2 = {**raw, "geometry": {"coordinates": [[-87.6, 41.8], [-88.3, 42.2], [-89.0, 41.8]]}}
+    r3 = {**raw, "geometry": {"coordinates": [[-87.6, 41.8], [-88.3, 41.4], [-89.0, 41.8]]}}
+    mock_sess.get.return_value = _mock_response(200, {"code": "Ok", "routes": [r1, r2, r3]})
+
+    monkeypatch.setattr("routing.services.mapbox.get_shared_session", lambda: mock_sess)
+    monkeypatch.setattr("routing.services.mapbox._get_token", lambda token=None: "pk.test")
+
+    first = get_directions((-87.6, 41.8), (-89.0, 41.8))
+    second = get_directions((-87.6, 41.8), (-89.0, 41.8))
+    assert mock_sess.get.call_count == 1
+    assert first == second
+    cache.clear()

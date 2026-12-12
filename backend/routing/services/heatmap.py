@@ -1,6 +1,7 @@
 """Corridor heatmap GeoJSON generator for hours 0..48 from departure."""
 from __future__ import annotations
 
+from bisect import bisect_right
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Sequence
@@ -44,13 +45,7 @@ def _sample_point_and_tangent(
         lo = n - 2
         frac = 1.0
     else:
-        lo, hi = 0, n - 1
-        while lo + 1 < hi:
-            mid = (lo + hi) // 2
-            if cum_dists[mid] <= target_mi:
-                lo = mid
-            else:
-                hi = mid
+        lo = min(max(bisect_right(cum_dists, target_mi) - 1, 0), n - 2)
         span = cum_dists[lo + 1] - cum_dists[lo]
         frac = 0.0 if span <= 0 else (target_mi - cum_dists[lo]) / span
 

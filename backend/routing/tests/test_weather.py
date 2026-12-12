@@ -242,7 +242,7 @@ def test_fetch_hourly_batch_fetches_chunks_in_parallel_when_no_session(monkeypat
         sess.get.side_effect = _get
         return sess
 
-    monkeypatch.setattr("routing.services.weather.build_retry_session", _make_session)
+    monkeypatch.setattr("routing.services.weather.get_shared_session", _make_session)
     res = fetch_hourly_batch(coords, start_date=dep)
     assert len(res) == 150
     assert res[0].wind_mph == (30.0,)
