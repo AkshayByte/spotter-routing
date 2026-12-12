@@ -621,7 +621,104 @@ body,
   right: 16px;
   pointer-events: none;
   display: flex;
-  justify-content: flex-start;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.heatmap-bar {
+  pointer-events: auto;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(6px);
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 8px 12px;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+  width: min(520px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.heatmap-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.heatmap-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hm-toggle-btn {
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  cursor: pointer;
+}
+
+.hm-toggle-btn.active {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+}
+
+.hm-status {
+  font-size: 0.76rem;
+  color: #475569;
+  font-weight: 600;
+}
+
+.hm-error {
+  color: #991b1b;
+  background: #fee2e2;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.hm-clock {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.heatmap-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hm-play-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid #2563eb;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  min-width: 56px;
+}
+
+.hm-slider {
+  flex: 1;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.hm-bounds {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #64748b;
 }
 
 .legend-card {

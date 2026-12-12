@@ -144,23 +144,19 @@ def locate_at_distance(route: RouteData, target_mi: float) -> tuple[float, float
     return (lat, lng, elapsed_s)
 
 
-def _storm_cells(routes: list[RouteData]) -> list[tuple[float, float, float, float, float, float]]:
-    """Return deterministic Gaussian storm cells: (center_lat, center_lng, sigma_mi, peak_wind, peak_gust, peak_rain).
-
-    - Primary cell (route 1 midpoint): ~41 mph wind, ~0.30 in/hr rain, sigma 60 mi
-      -> ~100 mi High at 20k lb, escalates to Severe at 45k lb.
-    - Route 2 tail: rain-only (~0.32 in/hr, wind <= 24 mph, sigma 90 mi)
-      -> ~125 mi High from rain only, untouched by load rules.
-    - Route 3 tail (if present): rain-only (~0.34 in/hr, wind <= 24 mph, sigma 95 mi)
-      offset away from route 1 so route 1 stays at 100 High mi while route 3 gets ~150+ High mi.
-    """
-    lat1, lng1, _ = locate_at_distance(routes[0], routes[0].distance_mi / 2.0)
+def build_storm_cells_from_midpoints(
+    midpoints: list[tuple[float, float]],
+) -> list[tuple[float, float, float, float, float, float]]:
+    """Return deterministic Gaussian storm cells from route midpoints (lat, lng)."""
+    if not midpoints:
+        return []
+    lat1, lng1 = midpoints[0]
     cells = [(lat1 + 0.05, lng1 + 0.05, 60.0, 41.0, 54.0, 0.30)]
-    if len(routes) > 1:
-        lat2, lng2, _ = locate_at_distance(routes[1], routes[1].distance_mi / 2.0)
+    if len(midpoints) > 1:
+        lat2, lng2 = midpoints[1]
         cells.append((lat2 + 0.03, lng2 + 0.03, 80.0, 24.0, 32.0, 0.32))
-    if len(routes) > 2:
-        lat3, lng3, _ = locate_at_distance(routes[2], routes[2].distance_mi / 2.0)
+    if len(midpoints) > 2:
+        lat3, lng3 = midpoints[2]
         # Shift away from route 1's midpoint so the primary cell on route 1 isn't inflated
         dlat = lat3 - lat1
         dlng = lng3 - lng1
@@ -169,19 +165,28 @@ def _storm_cells(routes: list[RouteData]) -> list[tuple[float, float, float, flo
     return cells
 
 
+def _storm_cells(routes: list[RouteData]) -> list[tuple[float, float, float, float, float, float]]:
+    """Return deterministic Gaussian storm cells: (center_lat, center_lng, sigma_mi, peak_wind, peak_gust, peak_rain)."""
+    mids = [locate_at_distance(r, r.distance_mi / 2.0)[:2] for r in routes]
+    return build_storm_cells_from_midpoints(mids)
+
+
 def _apply_storm_overlay(
     sample: WeatherSample,
     lat: float,
     lng: float,
     cells: list[tuple[float, float, float, float, float, float]],
+    drift_lat: float = 0.0,
+    drift_lng: float = 0.0,
+    decay: float = 1.0,
 ) -> WeatherSample:
     """Overlay deterministic Gaussian wind/rain cells onto a checkpoint weather sample."""
     wind = sample.wind_mph
     gust = sample.gust_mph
     rain = sample.rain_in_hr
     for c_lat, c_lng, sigma_mi, p_wind, p_gust, p_rain in cells:
-        dist_mi = _haversine_mi((lng, lat), (c_lng, c_lat))
-        intensity = math.exp(-(dist_mi ** 2) / (2.0 * sigma_mi ** 2))
+        dist_mi = _haversine_mi((lng, lat), (c_lng + drift_lng, c_lat + drift_lat))
+        intensity = math.exp(-(dist_mi ** 2) / (2.0 * sigma_mi ** 2)) * decay
         if intensity < 0.02:
             continue
         wind = max(wind, p_wind * intensity)

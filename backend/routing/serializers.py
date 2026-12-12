@@ -75,3 +75,38 @@ class AnalyzeRequestSerializer(serializers.Serializer):
                     {"destination": ["Destination coordinates must differ from origin."]}
                 )
         return attrs
+
+
+class HeatmapRequestSerializer(serializers.Serializer):
+    geometries = serializers.ListField(
+        child=serializers.ListField(
+            child=serializers.ListField(
+                child=serializers.FloatField(),
+                min_length=2,
+                max_length=2,
+            ),
+            min_length=2,
+        ),
+        min_length=1,
+        max_length=3,
+    )
+    max_duration_s = serializers.FloatField(min_value=1.0)
+    load_lb = serializers.FloatField()
+    departure_iso = serializers.CharField()
+    scenario = serializers.ChoiceField(choices=["live", "storm"], default="live")
+
+    def validate_departure_iso(self, value):
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise serializers.ValidationError("departure_iso must be a valid ISO-8601 datetime.") from exc
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+
+    def validate_load_lb(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("load_lb must be greater than 0.")
+        if value > 200_000:
+            raise serializers.ValidationError("load_lb cannot exceed 200,000 lb.")
+        return float(value)

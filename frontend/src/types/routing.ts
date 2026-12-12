@@ -66,3 +66,18 @@ export interface AnalyzeResponse {
   any_forecast_clamped: boolean;
   scenario: Scenario;
 }
+
+export interface HeatmapRequest {
+  geometries: [number, number][][];
+  max_duration_s: number;
+  load_lb: number;
+  departure_iso: string;
+  scenario: Scenario;
+}
+
+export type HeatmapProperties = Record<`r${number}`, number>;
+
+export type HeatmapGeoJson = GeoJSON.FeatureCollection<
+  GeoJSON.Point,
+  HeatmapProperties
+>;

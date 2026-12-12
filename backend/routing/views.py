@@ -2,8 +2,9 @@ from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from routing.serializers import AnalyzeRequestSerializer
+from routing.serializers import AnalyzeRequestSerializer, HeatmapRequestSerializer
 from routing.services.analyze import run_analyze
+from routing.services.heatmap import generate_heatmap
 from routing.services.mapbox import MapboxError, geocode
 from routing.services.weather import WeatherError
 
@@ -46,4 +47,28 @@ def analyze(request):
             status=status.HTTP_422_UNPROCESSABLE_ENTITY,
         )
     except (MapboxError, WeatherError) as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+
+@api_view(["POST"])
+def heatmap(request):
+    """Return a GeoJSON FeatureCollection of 0..48h corridor weather risk."""
+    serializer = HeatmapRequestSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(
+            {"errors": serializer.errors},
+            status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
+
+    data = serializer.validated_data
+    try:
+        geojson = generate_heatmap(
+            geometries=data["geometries"],
+            max_duration_s=data["max_duration_s"],
+            load_lb=data["load_lb"],
+            departure_utc=data["departure_iso"],
+            scenario=data["scenario"],
+        )
+        return Response(geojson, status=status.HTTP_200_OK)
+    except WeatherError as exc:
         return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)

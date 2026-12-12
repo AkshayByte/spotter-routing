@@ -1,11 +1,17 @@
-import { useMutation } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
-import { ApiError, analyzeRoutes } from './api/client';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ApiError, analyzeRoutes, fetchHeatmap } from './api/client';
+import { HeatmapControls } from './components/HeatmapControls';
 import { RiskLegend } from './components/RiskLegend';
 import { RouteForm } from './components/RouteForm';
 import { RouteList } from './components/RouteList';
 import { RouteMap } from './components/RouteMap';
-import type { AddressValue, Scenario, SpacingMi } from './types/routing';
+import type {
+  AddressValue,
+  HeatmapRequest,
+  Scenario,
+  SpacingMi,
+} from './types/routing';
 import {
   defaultNextHourLocalValue,
   localInputToUtcIso,
@@ -26,11 +32,34 @@ export default function App() {
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
 
+  const [heatmapInput, setHeatmapInput] = useState<HeatmapRequest | null>(null);
+  const [heatmapEnabled, setHeatmapEnabled] = useState<boolean>(true);
+  const [heatmapKey, setHeatmapKey] = useState<number>(0);
+  const hourUpdaterRef = useRef<((hour: number) => void) | null>(null);
+
   const mutation = useMutation({
     mutationFn: analyzeRoutes,
-    onSuccess: (res) => {
+    onSuccess: (res, variables) => {
       setSelectedRouteId(res.recommended_route_id);
+      setHeatmapKey((k) => k + 1);
+      setHeatmapInput({
+        geometries: res.routes.map((r) => r.display_geometry),
+        max_duration_s: Math.max(
+          ...res.routes.map((r) => r.summary.duration_s),
+        ),
+        load_lb: variables.load_lb,
+        departure_iso: variables.departure_iso,
+        scenario: variables.scenario,
+      });
     },
+  });
+
+  const heatmapQuery = useQuery({
+    queryKey: ['heatmap', heatmapInput],
+    queryFn: ({ signal }) => fetchHeatmap(heatmapInput!, signal),
+    enabled: heatmapInput !== null,
+    retry: 1,
+    staleTime: 10 * 60 * 1000,
   });
 
   useEffect(() => {
@@ -56,6 +85,17 @@ export default function App() {
       scenario,
     });
   };
+
+  const handleRegisterHourUpdater = useCallback(
+    (updater: (hour: number) => void) => {
+      hourUpdaterRef.current = updater;
+    },
+    [],
+  );
+
+  const handleHourChange = useCallback((hour: number) => {
+    hourUpdaterRef.current?.(hour);
+  }, []);
 
   const apiError =
     mutation.error instanceof ApiError ? mutation.error : null;
@@ -123,8 +163,22 @@ export default function App() {
           recommendedRouteId={activeData?.recommended_route_id ?? null}
           selectedRouteId={effectiveSelectedRouteId}
           onSelectRoute={setSelectedRouteId}
+          heatmapData={heatmapQuery.data}
+          heatmapEnabled={heatmapEnabled}
+          onRegisterHourUpdater={handleRegisterHourUpdater}
         />
+
         <div className="legend-overlay">
+          <HeatmapControls
+            key={heatmapKey}
+            departureIso={heatmapInput?.departure_iso ?? null}
+            hasHeatmap={Boolean(heatmapQuery.data)}
+            isLoading={heatmapQuery.isFetching}
+            isError={heatmapQuery.isError}
+            enabled={heatmapEnabled}
+            onToggleEnabled={() => setHeatmapEnabled((prev) => !prev)}
+            onHourChange={handleHourChange}
+          />
           <RiskLegend anyClamped={activeData?.any_forecast_clamped} />
         </div>
       </main>

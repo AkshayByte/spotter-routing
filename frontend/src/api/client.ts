@@ -2,6 +2,8 @@ import type {
   AnalyzeRequest,
   AnalyzeResponse,
   GeocodeSuggestion,
+  HeatmapGeoJson,
+  HeatmapRequest,
 } from '../types/routing';
 
 const API_BASE_URL = (
@@ -78,4 +80,24 @@ export async function analyzeRoutes(
     throw new ApiError(message, resp.status, fieldErrors);
   }
   return (await resp.json()) as AnalyzeResponse;
+}
+
+export async function fetchHeatmap(
+  payload: HeatmapRequest,
+  signal?: AbortSignal,
+): Promise<HeatmapGeoJson> {
+  const resp = await fetch(`${API_BASE_URL}/api/heatmap`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!resp.ok) {
+    const body = (await resp.json().catch(() => ({}))) as BackendErrorPayload;
+    throw new ApiError(
+      body.detail || `Heatmap fetch failed (HTTP ${resp.status}).`,
+      resp.status,
+    );
+  }
+  return (await resp.json()) as HeatmapGeoJson;
 }

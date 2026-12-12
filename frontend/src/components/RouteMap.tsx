@@ -1,11 +1,18 @@
 import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RISK_META } from '../constants/risk';
-import type { AnalyzedRoute, Checkpoint, RiskLevel } from '../types/routing';
+import type {
+  AnalyzedRoute,
+  Checkpoint,
+  HeatmapGeoJson,
+  RiskLevel,
+} from '../types/routing';
 import { formatLocalDateTimeWithZone, formatRouteLabel } from '../utils/format';
 
 const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined;
+const HEATMAP_SOURCE_ID = 'weather-heatmap-source';
+const HEATMAP_LAYER_ID = 'weather-heatmap-layer';
 const ROUTES_SOURCE_ID = 'routes-source';
 const CHECKPOINTS_SOURCE_ID = 'checkpoints-source';
 const SELECTED_ROUTE_COLOR = '#1e3a8a';
@@ -16,6 +23,9 @@ interface RouteMapProps {
   recommendedRouteId: string | null;
   selectedRouteId: string | null;
   onSelectRoute: (routeId: string) => void;
+  heatmapData?: HeatmapGeoJson;
+  heatmapEnabled: boolean;
+  onRegisterHourUpdater?: (updater: (hour: number) => void) => void;
 }
 
 function escapeHtml(text: string): string {
@@ -27,12 +37,37 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function heatmapColorExpr(prop: string): mapboxgl.ExpressionSpecification {
+  return [
+    'match',
+    ['get', prop],
+    0, '#16a34a',
+    1, '#eab308',
+    2, '#ea580c',
+    3, '#dc2626',
+    4, '#7e22ce',
+    '#16a34a',
+  ];
+}
+
+function heatmapOpacityExpr(prop: string): mapboxgl.ExpressionSpecification {
+  return [
+    'match',
+    ['get', prop],
+    0, 0.14,
+    1, 0.36,
+    2, 0.52,
+    3, 0.66,
+    4, 0.78,
+    0.14,
+  ];
+}
+
 function buildRoutesGeoJson(
   routes: AnalyzedRoute[],
   recommendedRouteId: string | null,
   selectedRouteId: string | null,
 ): GeoJSON.FeatureCollection<GeoJSON.LineString> {
-  // Draw unselected routes first and selected route last so it sits on top
   const ordered = [...routes].sort((a, b) => {
     const aSel = a.route_id === selectedRouteId ? 1 : 0;
     const bSel = b.route_id === selectedRouteId ? 1 : 0;
@@ -68,7 +103,6 @@ function buildCheckpointsGeoJson(
 ): GeoJSON.FeatureCollection<GeoJSON.Point> {
   const activeId = selectedRouteId ?? recommendedRouteId ?? routes[0]?.route_id ?? null;
 
-  // Draw unselected routes' checkpoints first and selected route's checkpoints on top
   const orderedRoutes = [...routes].sort((a, b) => {
     const aSel = a.route_id === activeId ? 1 : 0;
     const bSel = b.route_id === activeId ? 1 : 0;
@@ -162,6 +196,9 @@ export function RouteMap({
   recommendedRouteId,
   selectedRouteId,
   onSelectRoute,
+  heatmapData,
+  heatmapEnabled,
+  onRegisterHourUpdater,
 }: RouteMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
@@ -169,10 +206,26 @@ export function RouteMap({
   const [mapReady, setMapReady] = useState(false);
   const onSelectRouteRef = useRef(onSelectRoute);
   const lastFittedRoutesRef = useRef<AnalyzedRoute[] | null>(null);
+  const lastHeatmapDataRef = useRef<HeatmapGeoJson | undefined>(undefined);
+  const currentHourRef = useRef(0);
 
   useEffect(() => {
     onSelectRouteRef.current = onSelectRoute;
   }, [onSelectRoute]);
+
+  const applyHourStyle = useCallback((hour: number) => {
+    currentHourRef.current = hour;
+    const map = mapRef.current;
+    if (!map || !map.getLayer(HEATMAP_LAYER_ID)) return;
+    const prop = `r${Math.max(0, Math.min(48, Math.round(hour)))}`;
+    map.setLayoutProperty(HEATMAP_LAYER_ID, 'circle-sort-key', ['get', prop]);
+    map.setPaintProperty(HEATMAP_LAYER_ID, 'circle-color', heatmapColorExpr(prop));
+    map.setPaintProperty(HEATMAP_LAYER_ID, 'circle-opacity', heatmapOpacityExpr(prop));
+  }, []);
+
+  useEffect(() => {
+    onRegisterHourUpdater?.(applyHourStyle);
+  }, [onRegisterHourUpdater, applyHourStyle]);
 
   // Create Mapbox GL map once on mount; never rebuild on re-render
   useEffect(() => {
@@ -191,6 +244,11 @@ export function RouteMap({
     mapRef.current = map;
 
     map.on('load', () => {
+      map.addSource(HEATMAP_SOURCE_ID, {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      });
+
       map.addSource(ROUTES_SOURCE_ID, {
         type: 'geojson',
         data: { type: 'FeatureCollection', features: [] },
@@ -199,6 +257,32 @@ export function RouteMap({
       map.addSource(CHECKPOINTS_SOURCE_ID, {
         type: 'geojson',
         data: { type: 'FeatureCollection', features: [] },
+      });
+
+      // Blurred circle layer underneath route lines & checkpoints; higher risk sorted on top
+      map.addLayer({
+        id: HEATMAP_LAYER_ID,
+        type: 'circle',
+        source: HEATMAP_SOURCE_ID,
+        layout: {
+          visibility: 'visible',
+          'circle-sort-key': ['get', 'r0'],
+        },
+        paint: {
+          'circle-color': heatmapColorExpr('r0'),
+          'circle-opacity': heatmapOpacityExpr('r0'),
+          'circle-blur': 0.8,
+          'circle-radius': [
+            'interpolate',
+            ['exponential', 2],
+            ['zoom'],
+            3, 16,
+            5, 38,
+            7, 92,
+            9, 210,
+            11, 440,
+          ],
+        },
       });
 
       map.addLayer({
@@ -286,7 +370,7 @@ export function RouteMap({
     };
   }, []);
 
-  // Update GeoJSON sources via setData whenever routes or selection change
+  // Update route & checkpoint GeoJSON sources via setData
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -319,12 +403,41 @@ export function RouteMap({
       if (!bounds.isEmpty()) {
         map.resize();
         map.fitBounds(bounds, {
-          padding: { top: 48, right: 48, bottom: 145, left: 48 },
+          padding: { top: 48, right: 48, bottom: 155, left: 48 },
           duration: 600,
         });
       }
     }
   }, [routes, recommendedRouteId, selectedRouteId, mapReady]);
+
+  // Update heatmap GeoJSON source via setData ONLY when new heatmapData arrives
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    if (lastHeatmapDataRef.current === heatmapData) return;
+    lastHeatmapDataRef.current = heatmapData;
+
+    const heatmapSource = map.getSource(HEATMAP_SOURCE_ID) as
+      | mapboxgl.GeoJSONSource
+      | undefined;
+    if (!heatmapSource) return;
+
+    heatmapSource.setData(
+      heatmapData ?? { type: 'FeatureCollection', features: [] },
+    );
+    applyHourStyle(0);
+  }, [heatmapData, mapReady, applyHourStyle]);
+
+  // Toggle heatmap layer visibility without touching GeoJSON data
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !map.getLayer(HEATMAP_LAYER_ID)) return;
+    map.setLayoutProperty(
+      HEATMAP_LAYER_ID,
+      'visibility',
+      heatmapEnabled ? 'visible' : 'none',
+    );
+  }, [heatmapEnabled, mapReady]);
 
   if (!MAPBOX_TOKEN) {
     return (

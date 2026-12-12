@@ -1,6 +1,7 @@
 """Open-Meteo batched hourly weather client with 0.1-deg + start_date caching and linear interpolation."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Sequence
@@ -146,9 +147,12 @@ def fetch_hourly_batch(
             missing.append(pt)
 
     if missing:
-        sess = session or build_retry_session()
-        for start_idx in range(0, len(missing), MAX_COORDS_PER_REQUEST):
-            chunk = missing[start_idx : start_idx + MAX_COORDS_PER_REQUEST]
+        chunks = [
+            missing[start_idx : start_idx + MAX_COORDS_PER_REQUEST]
+            for start_idx in range(0, len(missing), MAX_COORDS_PER_REQUEST)
+        ]
+
+        def _fetch_chunk(chunk: list[tuple[float, float]], chunk_session) -> list[tuple[tuple[float, float], HourlySeries]]:
             params = {
                 "latitude": ",".join(f"{lat:.1f}" for lat, _ in chunk),
                 "longitude": ",".join(f"{lon:.1f}" for _, lon in chunk),
@@ -158,7 +162,7 @@ def fetch_hourly_batch(
                 "timezone": "UTC",
                 **time_params,
             }
-            resp = sess.get(OPEN_METEO_URL, params=params, timeout=DEFAULT_TIMEOUT_S)
+            resp = chunk_session.get(OPEN_METEO_URL, params=params, timeout=DEFAULT_TIMEOUT_S)
             if resp.status_code >= 400:
                 raise WeatherError(f"Open-Meteo failed ({resp.status_code}): {resp.text[:200]}")
 
@@ -168,9 +172,18 @@ def fetch_hourly_batch(
                 raise WeatherError(
                     f"Open-Meteo returned {len(items)} items for {len(chunk)} coordinates."
                 )
+            return [(pt, _parse_hourly_payload(item)) for pt, item in zip(chunk, items)]
 
-            for pt, item in zip(chunk, items):
-                series = _parse_hourly_payload(item)
+        if len(chunks) > 1 and session is None:
+            with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as pool:
+                futures = [pool.submit(_fetch_chunk, ch, build_retry_session()) for ch in chunks]
+                chunk_results = [fut.result() for fut in futures]
+        else:
+            sess = session or build_retry_session()
+            chunk_results = [_fetch_chunk(ch, sess) for ch in chunks]
+
+        for pairs in chunk_results:
+            for pt, series in pairs:
                 series_by_rounded[pt] = series
                 cache.set(_cache_key(pt[0], pt[1], window_tag), series, CACHE_TTL_SECONDS)
 

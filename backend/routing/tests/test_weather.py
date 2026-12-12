@@ -207,3 +207,37 @@ def test_fetch_hourly_batch_chunks_large_coordinate_lists():
     assert len(res) == 150
     assert res[0].wind_mph == (30.0,)
     assert res[149].wind_mph == (44.9,)
+
+
+def test_fetch_hourly_batch_fetches_chunks_in_parallel_when_no_session(monkeypatch):
+    coords = [(30.0 + i * 0.1, -90.0) for i in range(150)]
+    dep = datetime(2026, 12, 12, 8, 0, tzinfo=timezone.utc)
+
+    def _make_session():
+        sess = MagicMock()
+
+        def _get(url, params=None, timeout=None):
+            lats = params["latitude"].split(",")
+            items = [
+                {
+                    "hourly": {
+                        "time": ["2026-12-12T08:00"],
+                        "wind_speed_10m": [float(lat)],
+                        "wind_gusts_10m": [0.0],
+                        "rain": [0.0],
+                        "showers": [0.0],
+                        "snowfall": [0.0],
+                    }
+                }
+                for lat in lats
+            ]
+            return _mock_response(200, items if len(items) > 1 else items[0])
+
+        sess.get.side_effect = _get
+        return sess
+
+    monkeypatch.setattr("routing.services.weather.build_retry_session", _make_session)
+    res = fetch_hourly_batch(coords, start_date=dep)
+    assert len(res) == 150
+    assert res[0].wind_mph == (30.0,)
+    assert res[149].wind_mph == (44.9,)
