@@ -1,5 +1,10 @@
 import type { AnalyzeResponse } from '../types/routing';
-import { formatRouteLabel } from '../utils/format';
+import {
+  formatDuration,
+  formatLocalDateTimeWithZone,
+  formatRouteLabel,
+} from '../utils/format';
+import { RiskBadge } from './RiskBadge';
 import { RouteCard } from './RouteCard';
 
 interface RouteListProps {
@@ -9,6 +14,7 @@ interface RouteListProps {
   isLoading: boolean;
   elapsedSeconds: number;
   errorMessage: string | null;
+  onTryStormDemo: () => void;
 }
 
 export function RouteList({
@@ -18,7 +24,10 @@ export function RouteList({
   isLoading,
   elapsedSeconds,
   errorMessage,
+  onTryStormDemo,
 }: RouteListProps) {
+  const showWakeNote = elapsedSeconds >= 8;
+
   if (errorMessage && !data) {
     return (
       <div className="results-meta">
@@ -35,17 +44,27 @@ export function RouteList({
         <div className="results-meta" aria-live="polite">
           <div className="loading-banner">
             <span className="spinner" aria-hidden="true" />
-            <span>
-              Fetching routes &amp; hourly weather forecasts… {elapsedSeconds.toFixed(1)}s
-            </span>
+            <div className="loading-copy">
+              <span>
+                Fetching routes &amp; hourly weather… {elapsedSeconds.toFixed(1)}s
+              </span>
+              {showWakeNote && (
+                <span className="loading-wake-note">
+                  Waking the server, this can take a minute.
+                </span>
+              )}
+            </div>
           </div>
         </div>
         <div className="results-cards" aria-hidden="true">
           {[1, 2, 3].map((n) => (
             <div key={n} className="skeleton-card">
+              <div className="skeleton-row">
+                <div className="skeleton-line mid" />
+                <div className="skeleton-pill" />
+              </div>
               <div className="skeleton-line wide" />
-              <div className="skeleton-line mid" />
-              <div className="skeleton-line short" />
+              <div className="skeleton-bar" />
             </div>
           ))}
         </div>
@@ -57,11 +76,19 @@ export function RouteList({
     return (
       <div className="results-meta">
         <div className="state-card empty-state">
-          <p className="empty-title">Ready to evaluate routes</p>
+          <p className="empty-title">Compare routes against weather &amp; load rules</p>
           <p className="empty-body">
-            Enter an origin, destination, departure time, and load weight, then click{' '}
-            <strong>Analyze Routes</strong> to compare weather risk across up to 3 driving corridors.
+            Run an analysis to score up to three corridors across wind, rain, snow, and truck
+            weight thresholds.
           </p>
+          <button
+            type="button"
+            className="demo-cta-btn"
+            onClick={onTryStormDemo}
+            disabled={isLoading}
+          >
+            Try the storm demo
+          </button>
         </div>
       </div>
     );
@@ -71,15 +98,26 @@ export function RouteList({
     !data.weather_unavailable &&
     data.routes.every((r) => (r.miles_by_level?.NO_TRAVEL ?? 0) > 0);
 
+  const recommendedRoute = data.recommended_route_id
+    ? data.routes.find((r) => r.route_id === data.recommended_route_id) ?? null
+    : null;
+
   return (
     <>
       <div className="results-meta">
         {isLoading && (
           <div className="loading-banner" aria-live="polite">
             <span className="spinner" aria-hidden="true" />
-            <span>
-              Updating routes… {elapsedSeconds.toFixed(1)}s (showing previous results)
-            </span>
+            <div className="loading-copy">
+              <span>
+                Updating routes… {elapsedSeconds.toFixed(1)}s (previous results shown)
+              </span>
+              {showWakeNote && (
+                <span className="loading-wake-note">
+                  Waking the server, this can take a minute.
+                </span>
+              )}
+            </div>
           </div>
         )}
 
@@ -97,7 +135,7 @@ export function RouteList({
 
         {data.any_forecast_clamped && (
           <div className="state-card warn-banner">
-            Forecast unavailable for one or more later checkpoints; using last known forecast hour.
+            Forecast unavailable for later checkpoints; using last known forecast hour.
           </div>
         )}
 
@@ -105,22 +143,35 @@ export function RouteList({
           <div className="state-card warn-banner" role="alert">
             <strong>Weather unavailable:</strong> {data.explanation}
           </div>
-        ) : (
-          <div className="recommendation-banner">
-            <div className="rec-banner-head">
-              <span className="rec-pill">Recommended</span>
-              <strong>
-                {data.recommended_route_id
-                  ? formatRouteLabel(data.recommended_route_id)
-                  : 'None'}
-              </strong>
-              {data.scenario === 'storm' && (
-                <span className="storm-pill">Demo Storm Active</span>
-              )}
+        ) : recommendedRoute ? (
+          <section className="recommendation-card" aria-label="Recommended route">
+            <div className="rec-card-header">
+              <div className="rec-title-group">
+                <span className="rec-pill">Recommended</span>
+                <h2 className="rec-route-name">
+                  {formatRouteLabel(recommendedRoute.route_id)}
+                </h2>
+                {data.scenario === 'storm' && (
+                  <span className="scenario-pill">Demo storm</span>
+                )}
+              </div>
+              <RiskBadge level={recommendedRoute.summary.overall_level} />
             </div>
+
+            <div className="rec-meta-row">
+              <span>
+                <strong>Duration:</strong>{' '}
+                {formatDuration(recommendedRoute.summary.duration_s)}
+              </span>
+              <span>
+                <strong>Arrival:</strong>{' '}
+                {formatLocalDateTimeWithZone(recommendedRoute.summary.eta_iso)}
+              </span>
+            </div>
+
             <p className="rec-explanation">{data.explanation}</p>
-          </div>
-        )}
+          </section>
+        ) : null}
       </div>
 
       <div className="results-cards">

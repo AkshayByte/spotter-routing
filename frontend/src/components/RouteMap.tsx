@@ -15,6 +15,7 @@ const HEATMAP_SOURCE_ID = 'weather-heatmap-source';
 const HEATMAP_LAYER_ID = 'weather-heatmap-layer';
 const ROUTES_SOURCE_ID = 'routes-source';
 const CHECKPOINTS_SOURCE_ID = 'checkpoints-source';
+const ENDPOINTS_SOURCE_ID = 'endpoints-source';
 const SELECTED_ROUTE_COLOR = '#1e3a8a';
 const UNSELECTED_ROUTE_COLOR = '#94a3b8';
 
@@ -137,6 +138,33 @@ function buildCheckpointsGeoJson(
         },
       }));
     }),
+  };
+}
+
+function buildEndpointsGeoJson(
+  routes: AnalyzedRoute[],
+): GeoJSON.FeatureCollection<GeoJSON.Point> {
+  const firstRoute = routes[0];
+  if (!firstRoute || firstRoute.display_geometry.length < 2) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+  const originCoord = firstRoute.display_geometry[0];
+  const destCoord =
+    firstRoute.display_geometry[firstRoute.display_geometry.length - 1];
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: { label: 'A', bg: '#0f172a' },
+        geometry: { type: 'Point', coordinates: originCoord },
+      },
+      {
+        type: 'Feature',
+        properties: { label: 'B', bg: '#2563eb' },
+        geometry: { type: 'Point', coordinates: destCoord },
+      },
+    ],
   };
 }
 
@@ -314,6 +342,11 @@ export function RouteMap({
         data: { type: 'FeatureCollection', features: [] },
       });
 
+      map.addSource(ENDPOINTS_SOURCE_ID, {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      });
+
       map.addLayer({
         id: HEATMAP_LAYER_ID,
         type: 'circle',
@@ -383,6 +416,34 @@ export function RouteMap({
         },
       });
 
+      map.addLayer({
+        id: 'endpoints-circle',
+        type: 'circle',
+        source: ENDPOINTS_SOURCE_ID,
+        paint: {
+          'circle-radius': 11,
+          'circle-color': ['get', 'bg'],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 2.5,
+        },
+      });
+
+      map.addLayer({
+        id: 'endpoints-label',
+        type: 'symbol',
+        source: ENDPOINTS_SOURCE_ID,
+        layout: {
+          'text-field': ['get', 'label'],
+          'text-font': ['DIN Pro Bold', 'Arial Unicode MS Bold'],
+          'text-size': 12,
+          'text-allow-overlap': true,
+          'text-ignore-placement': true,
+        },
+        paint: {
+          'text-color': '#ffffff',
+        },
+      });
+
       map.on('click', 'checkpoints-circle', (e) => {
         const feat = e.features?.[0];
         if (!feat || feat.geometry.type !== 'Point') return;
@@ -435,7 +496,10 @@ export function RouteMap({
     const checkpointsSource = map.getSource(CHECKPOINTS_SOURCE_ID) as
       | mapboxgl.GeoJSONSource
       | undefined;
-    if (!routesSource || !checkpointsSource) return;
+    const endpointsSource = map.getSource(ENDPOINTS_SOURCE_ID) as
+      | mapboxgl.GeoJSONSource
+      | undefined;
+    if (!routesSource || !checkpointsSource || !endpointsSource) return;
 
     popupRef.current?.remove();
 
@@ -445,6 +509,7 @@ export function RouteMap({
     checkpointsSource.setData(
       buildCheckpointsGeoJson(routes, selectedRouteId, recommendedRouteId),
     );
+    endpointsSource.setData(buildEndpointsGeoJson(routes));
 
     if (routes.length > 0 && lastFittedRoutesRef.current !== routes) {
       lastFittedRoutesRef.current = routes;

@@ -22,6 +22,16 @@ export function RouteCard({
 }: RouteCardProps) {
   const { summary, miles_by_level, avg_risk } = route;
 
+  const nonZeroLevels = miles_by_level
+    ? RISK_ORDER.map((lvl) => ({
+        level: lvl,
+        miles: miles_by_level[lvl] ?? 0,
+        meta: RISK_META[lvl],
+      })).filter((entry) => entry.miles > 0)
+    : [];
+
+  const totalBarMiles = nonZeroLevels.reduce((acc, item) => acc + item.miles, 0) || summary.distance_mi || 1;
+
   return (
     <button
       type="button"
@@ -33,7 +43,9 @@ export function RouteCard({
         <div className="route-card-title-row">
           <span className="route-title">{formatRouteLabel(route.route_id)}</span>
           {isRecommended && <span className="rec-pill">Recommended</span>}
-          {summary.synthesized && <span className="synth-pill">Alt via</span>}
+          {summary.synthesized && (
+            <span className="synth-pill">Alternative route</span>
+          )}
         </div>
         <RiskBadge level={summary.overall_level} />
       </div>
@@ -61,27 +73,34 @@ export function RouteCard({
       </div>
 
       {miles_by_level ? (
-        <div className="miles-breakdown" aria-label="Miles by risk level">
-          {RISK_ORDER.map((lvl) => {
-            const miles = miles_by_level[lvl] ?? 0;
-            const meta = RISK_META[lvl];
-            return (
+        <div className="risk-bar-wrap" aria-label="Miles by risk level">
+          <div className="stacked-risk-bar" role="img" aria-label="Route risk distribution bar">
+            {nonZeroLevels.map((item) => (
               <span
-                key={lvl}
-                className={`miles-chip${miles === 0 ? ' muted' : ''}`}
-                style={{ borderColor: miles > 0 ? meta.border : undefined }}
-              >
+                key={item.level}
+                className="stacked-risk-segment"
+                style={{
+                  width: `${(item.miles / totalBarMiles) * 100}%`,
+                  backgroundColor: item.meta.color,
+                }}
+                title={`${item.meta.label}: ${item.miles.toFixed(1)} mi`}
+              />
+            ))}
+          </div>
+          <div className="risk-bar-labels">
+            {nonZeroLevels.map((item) => (
+              <span key={item.level} className="risk-bar-item">
                 <span
                   className="risk-dot"
-                  style={{ backgroundColor: meta.color }}
+                  style={{ backgroundColor: item.meta.color }}
                   aria-hidden="true"
                 />
                 <span>
-                  {meta.label}: {miles.toFixed(1)} mi
+                  {item.meta.label} {item.miles.toFixed(1)} mi
                 </span>
               </span>
-            );
-          })}
+            ))}
+          </div>
         </div>
       ) : (
         <div className="miles-unavailable">

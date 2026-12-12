@@ -1,4 +1,5 @@
 import type { AddressValue, Scenario, SpacingMi } from '../types/routing';
+import { formatLocalDateTimeWithZone, localInputToUtcIso } from '../utils/format';
 import { AddressAutocomplete } from './AddressAutocomplete';
 
 const LOAD_PRESETS: readonly { label: string; value: number }[] = [
@@ -27,6 +28,9 @@ interface RouteFormProps {
   isSubmitting: boolean;
   elapsedSeconds: number;
   fieldErrors: Record<string, string[]>;
+  isExpanded: boolean;
+  hasResults: boolean;
+  onToggleExpand: () => void;
 }
 
 export function RouteForm({
@@ -46,9 +50,40 @@ export function RouteForm({
   isSubmitting,
   elapsedSeconds,
   fieldErrors,
+  isExpanded,
+  hasResults,
+  onToggleExpand,
 }: RouteFormProps) {
   const numericLoad = Number(loadLb);
   const nonFieldError = fieldErrors.non_field_errors?.[0];
+
+  if (!isExpanded && hasResults) {
+    const depText = formatLocalDateTimeWithZone(localInputToUtcIso(departureLocal));
+    const loadText = Number.isFinite(numericLoad)
+      ? `${numericLoad.toLocaleString()} lb`
+      : `${loadLb} lb`;
+    return (
+      <div className="trip-summary-bar" aria-label="Active trip summary">
+        <div className="trip-summary-text" title={`${origin.text} → ${destination.text}`}>
+          <strong>{origin.text}</strong>
+          <span aria-hidden="true"> → </span>
+          <strong>{destination.text}</strong>
+          <span className="trip-summary-meta">
+            {' '}· {depText} · {loadText} · {spacingMi} mi
+            {scenario === 'storm' ? ' · Demo storm' : ''}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="edit-trip-btn"
+          onClick={onToggleExpand}
+          aria-expanded={false}
+        >
+          Edit
+        </button>
+      </div>
+    );
+  }
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,23 +92,39 @@ export function RouteForm({
 
   return (
     <form className="route-form" onSubmit={handleFormSubmit} noValidate>
-      <AddressAutocomplete
-        label="Origin"
-        value={origin}
-        onChange={onOriginChange}
-        placeholder="e.g. Chicago, IL"
-        error={fieldErrors.origin?.[0]}
-        disabled={isSubmitting}
-      />
+      {hasResults && (
+        <div className="form-collapse-row">
+          <span className="form-section-title">Trip Parameters</span>
+          <button
+            type="button"
+            className="edit-trip-btn"
+            onClick={onToggleExpand}
+            aria-expanded={true}
+          >
+            Collapse
+          </button>
+        </div>
+      )}
 
-      <AddressAutocomplete
-        label="Destination"
-        value={destination}
-        onChange={onDestinationChange}
-        placeholder="e.g. Dallas, TX"
-        error={fieldErrors.destination?.[0]}
-        disabled={isSubmitting}
-      />
+      <div className="form-two-col">
+        <AddressAutocomplete
+          label="Origin"
+          value={origin}
+          onChange={onOriginChange}
+          placeholder="e.g. Chicago, IL"
+          error={fieldErrors.origin?.[0]}
+          disabled={isSubmitting}
+        />
+
+        <AddressAutocomplete
+          label="Destination"
+          value={destination}
+          onChange={onDestinationChange}
+          placeholder="e.g. Dallas, TX"
+          error={fieldErrors.destination?.[0]}
+          disabled={isSubmitting}
+        />
+      </div>
 
       <div className="field">
         <label className="field-label" htmlFor="departure-input">
@@ -129,7 +180,7 @@ export function RouteForm({
 
       <div className="field-row-split">
         <div className="field">
-          <span className="field-label">Checkpoint Spacing</span>
+          <span className="field-label">Spacing</span>
           <div className="segmented" role="group" aria-label="Checkpoint spacing in miles">
             {SPACING_OPTIONS.map((opt) => (
               <button
