@@ -144,13 +144,11 @@ export default function App() {
     <div className="page-frame">
       <header className="top-header">
         <div className="top-header-brand">
-          <span className="brand-badge">Spotter</span>
-          <div className="top-header-titles">
-            <h1>Route Weather</h1>
-            <span className="top-header-sub">
-              Weather-aware freight corridor &amp; wind-load planner
-            </span>
-          </div>
+          <span className="brand-badge">SPOTTER</span>
+          <h1 className="top-header-title">Route Weather</h1>
+          <p className="top-header-sub">
+            Weather-aware freight corridor &amp; wind-load planner
+          </p>
         </div>
         <a
           href={GITHUB_REPO_URL}

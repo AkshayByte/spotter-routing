@@ -263,9 +263,13 @@ export function RouteMap({
       }
       if (bounds.isEmpty()) return;
 
-      const panelHeight =
-        bottomPanelRef?.current?.getBoundingClientRect().height ?? 110;
-      const bottomPadding = Math.ceil(panelHeight) + 32;
+      const mapRect = containerRef.current?.getBoundingClientRect();
+      const panelRect = bottomPanelRef?.current?.getBoundingClientRect();
+      const occupiedBottom =
+        mapRect && panelRect
+          ? Math.max(0, mapRect.bottom - panelRect.top)
+          : (panelRect?.height ?? 110) + 40;
+      const bottomPadding = Math.max(160, Math.ceil(occupiedBottom) + 28);
       map.resize();
       map.fitBounds(bounds, {
         padding: { top: 44, right: 44, bottom: bottomPadding, left: 44 },
@@ -311,8 +315,9 @@ export function RouteMap({
     const map = new mapboxgl.Map({
       container: containerRef.current,
       style: 'mapbox://styles/mapbox/light-v11',
-      center: [-92.5, 37.5],
-      zoom: 4.2,
+      projection: 'mercator',
+      center: [-96.5, 38.5],
+      zoom: 3.6,
     });
     map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), 'top-right');
     mapRef.current = map;

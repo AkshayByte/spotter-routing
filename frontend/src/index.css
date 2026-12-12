@@ -44,7 +44,8 @@ a:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 20px;
+  height: 56px;
+  padding: 0 20px;
   background: #0f172a;
   color: #ffffff;
   border-bottom: 1px solid #1e293b;
@@ -56,6 +57,7 @@ a:focus-visible {
   align-items: center;
   gap: 12px;
   min-width: 0;
+  flex: 1;
 }
 
 .brand-badge {
@@ -72,23 +74,18 @@ a:focus-visible {
   flex-shrink: 0;
 }
 
-.top-header-titles {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.top-header-titles h1 {
+.top-header-title {
   margin: 0;
   font-size: 1.05rem;
   font-weight: 700;
   letter-spacing: -0.01em;
   color: #ffffff;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .top-header-sub {
+  margin: 0;
   font-size: 0.82rem;
   color: #94a3b8;
   white-space: nowrap;
@@ -103,7 +100,7 @@ a:focus-visible {
   border-radius: 8px;
   border: 1px solid #334155;
   background: #1e293b;
-  color: #e2e8f0;
+  color: #ffffff;
   font-size: 0.8rem;
   font-weight: 600;
   text-decoration: none;
@@ -133,6 +130,7 @@ a:focus-visible {
   padding: 16px;
   background: #f8fafc;
   border-right: 1px solid #e2e8f0;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -190,7 +188,7 @@ a:focus-visible {
 .route-form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   padding: 14px;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
@@ -205,17 +203,11 @@ a:focus-visible {
 }
 
 .form-section-title {
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: #475569;
-}
-
-.form-two-col {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
 }
 
 .field {
@@ -578,20 +570,21 @@ a:focus-visible {
 }
 
 .demo-cta-btn {
-  align-self: flex-start;
+  width: 100%;
   margin-top: 4px;
-  padding: 8px 14px;
-  border: none;
+  padding: 9px 14px;
+  border: 1.5px solid #2563eb;
   border-radius: 8px;
-  background: #2563eb;
-  color: #ffffff;
-  font-size: 0.82rem;
+  background: #ffffff;
+  color: #2563eb;
+  font-size: 0.84rem;
   font-weight: 600;
   cursor: pointer;
+  transition: background-color 0.15s;
 }
 
 .demo-cta-btn:hover:not(:disabled) {
-  background: #1d4ed8;
+  background: #eff6ff;
 }
 
 .error-banner {
@@ -861,7 +854,7 @@ a:focus-visible {
 
 .legend-overlay {
   position: absolute;
-  bottom: 12px;
+  bottom: 40px;
   left: 12px;
   right: 12px;
   pointer-events: none;
@@ -1132,7 +1125,9 @@ a:focus-visible {
   }
 
   .top-header {
-    padding: 10px 12px;
+    height: 52px;
+    padding: 0 12px;
+    flex-wrap: nowrap;
   }
 
   .top-header-sub {
@@ -1153,10 +1148,6 @@ a:focus-visible {
     order: 1;
     padding: 12px;
     background: #f8fafc;
-  }
-
-  .form-two-col {
-    grid-template-columns: 1fr;
   }
 
   .field-row-split {

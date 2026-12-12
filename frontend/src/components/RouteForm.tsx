@@ -106,25 +106,23 @@ export function RouteForm({
         </div>
       )}
 
-      <div className="form-two-col">
-        <AddressAutocomplete
-          label="Origin"
-          value={origin}
-          onChange={onOriginChange}
-          placeholder="e.g. Chicago, IL"
-          error={fieldErrors.origin?.[0]}
-          disabled={isSubmitting}
-        />
+      <AddressAutocomplete
+        label="Origin"
+        value={origin}
+        onChange={onOriginChange}
+        placeholder="e.g. Chicago, IL"
+        error={fieldErrors.origin?.[0]}
+        disabled={isSubmitting}
+      />
 
-        <AddressAutocomplete
-          label="Destination"
-          value={destination}
-          onChange={onDestinationChange}
-          placeholder="e.g. Dallas, TX"
-          error={fieldErrors.destination?.[0]}
-          disabled={isSubmitting}
-        />
-      </div>
+      <AddressAutocomplete
+        label="Destination"
+        value={destination}
+        onChange={onDestinationChange}
+        placeholder="e.g. Dallas, TX"
+        error={fieldErrors.destination?.[0]}
+        disabled={isSubmitting}
+      />
 
       <div className="field">
         <label className="field-label" htmlFor="departure-input">
