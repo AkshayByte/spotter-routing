@@ -55,10 +55,19 @@ def test_miles_sum_to_route_length():
 def test_recommendation_order():
     d = [0, 50, 100]
     fast_severe = summarize_route("A", 100, 3600, d, [Risk.LOW, Risk.SEVERE, Risk.LOW])
-    slow_clean = summarize_route("B", 120, 5100, d, [Risk.LOW, Risk.HIGH, Risk.LOW])  # +25 min
+    slow_clean = summarize_route("B", 120, 9000, d, [Risk.LOW, Risk.HIGH, Risk.LOW])
     best, why = recommend([fast_severe, slow_clean])
+    assert best.route_id == "B" and "Severe" in why
+
+
+def test_recommendation_compares_against_fastest_not_runner_up():
+    d = [0, 50, 100]
+    fastest_severe = summarize_route("A", 100, 3600, d, [Risk.LOW, Risk.SEVERE, Risk.LOW])
+    slower_best = summarize_route("B", 120, 5100, d, [Risk.HIGH, Risk.HIGH, Risk.HIGH])  # +25 min, 100 High, 0 Severe
+    runner_worse = summarize_route("C", 150, 5400, [0, 50, 100, 150], [Risk.HIGH] * 4)   # 150 High, 0 Severe
+    best, why = recommend([fastest_severe, slower_best, runner_worse])
     assert best.route_id == "B"
-    assert why == "Fewer Severe miles (0.0 vs 50.0) than the next best route. Adds 25 min vs the fastest route."
+    assert why == "Fewer Severe miles (0 vs 50) than the fastest route. Adds 25 min."
 
 
 def test_recommendation_avg_risk_and_fastest_flag():

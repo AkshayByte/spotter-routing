@@ -139,6 +139,11 @@ def summarize_route(route_id: str, distance_mi: float, duration_s: float,
     return RouteStats(route_id, distance_mi, duration_s, by, avg)
 
 
+def _fmt_miles(val: float) -> str:
+    rounded = round(val, 1)
+    return f"{rounded:.0f}" if rounded == int(rounded) else f"{rounded:.1f}"
+
+
 def recommend(stats: Sequence[RouteStats]) -> tuple[RouteStats, str]:
     """Return (best, explanation). Flags when every route crosses No Travel weather."""
     ranked = sorted(stats, key=lambda s: s.sort_key())
@@ -148,23 +153,33 @@ def recommend(stats: Sequence[RouteStats]) -> tuple[RouteStats, str]:
     if len(ranked) == 1:
         return best, "Only one route available."
     runner = ranked[1]
-    fastest_s = min(s.duration_s for s in stats)
-    extra_min = round((best.duration_s - fastest_s) / 60)
-    time_note = (
-        "This route is also the fastest."
-        if extra_min <= 0
-        else f"Adds {extra_min} min vs the fastest route."
-    )
+    fastest = min(stats, key=lambda s: s.duration_s)
+    extra_min = round((best.duration_s - fastest.duration_s) / 60)
+    if extra_min <= 0:
+        cmp_route = runner
+        cmp_name = "the next best route"
+        time_note = "This route is also the fastest."
+    else:
+        cmp_route = fastest
+        cmp_name = "the fastest route"
+        time_note = f"Adds {extra_min} min."
+
     for label, a, b in (
-        ("No Travel miles", best.miles(Risk.NO_TRAVEL), runner.miles(Risk.NO_TRAVEL)),
-        ("Severe miles", best.miles(Risk.SEVERE), runner.miles(Risk.SEVERE)),
-        ("High miles", best.miles(Risk.HIGH), runner.miles(Risk.HIGH)),
+        ("No Travel miles", best.miles(Risk.NO_TRAVEL), cmp_route.miles(Risk.NO_TRAVEL)),
+        ("Severe miles", best.miles(Risk.SEVERE), cmp_route.miles(Risk.SEVERE)),
+        ("High miles", best.miles(Risk.HIGH), cmp_route.miles(Risk.HIGH)),
     ):
         if round(a, 1) != round(b, 1) and a < b:
-            return best, f"Fewer {label} ({a:.1f} vs {b:.1f}) than the next best route. {time_note}"
-    if round(best.avg_risk, 2) != round(runner.avg_risk, 2) and best.avg_risk < runner.avg_risk:
+            return best, f"Fewer {label} ({_fmt_miles(a)} vs {_fmt_miles(b)}) than {cmp_name}. {time_note}"
+
+    if round(best.avg_risk, 2) != round(cmp_route.avg_risk, 2) and best.avg_risk < cmp_route.avg_risk:
         return (
             best,
-            f"Lower average risk ({best.avg_risk:.2f} vs {runner.avg_risk:.2f}) than the next best route. {time_note}",
+            f"Lower average risk ({best.avg_risk:.2f} vs {cmp_route.avg_risk:.2f}) than {cmp_name}. {time_note}",
+        )
+    if round(best.avg_risk, 3) != round(cmp_route.avg_risk, 3) and best.avg_risk < cmp_route.avg_risk:
+        return (
+            best,
+            f"Lower average risk ({best.avg_risk:.3f} vs {cmp_route.avg_risk:.3f}) than {cmp_name}. {time_note}",
         )
     return best, "Equivalent weather risk; this route is the fastest."

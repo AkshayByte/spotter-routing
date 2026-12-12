@@ -149,7 +149,8 @@ def test_analyze_batches_weather_passes_utc_start_date_and_storm_load_rule(mock_
     assert data_45k["routes"][0]["summary"]["overall_level"] == "SEVERE"
     assert data_45k["routes"][1]["miles_by_level"]["SEVERE"] == 0
     assert data_45k["recommended_route_id"] == "route_2"
-    assert "Adds 25 min vs the fastest route." in data_45k["explanation"]
+    assert "Fewer Severe miles (0 vs" in data_45k["explanation"]
+    assert "than the fastest route. Adds 25 min." in data_45k["explanation"]
 
 
 @patch("routing.services.analyze.fetch_hourly_batch")
