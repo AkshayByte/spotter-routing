@@ -1,122 +1,131 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useMutation } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { ApiError, analyzeRoutes } from './api/client';
+import { RiskLegend } from './components/RiskLegend';
+import { RouteForm } from './components/RouteForm';
+import { RouteList } from './components/RouteList';
+import { RouteMap } from './components/RouteMap';
+import type { AddressValue, Scenario, SpacingMi } from './types/routing';
+import {
+  defaultNextHourLocalValue,
+  localInputToUtcIso,
+  toLocationInput,
+} from './utils/format';
 
-function App() {
-  const [count, setCount] = useState(0)
+export default function App() {
+  const [origin, setOrigin] = useState<AddressValue>({ text: 'Chicago, IL' });
+  const [destination, setDestination] = useState<AddressValue>({
+    text: 'Dallas, TX',
+  });
+  const [departureLocal, setDepartureLocal] = useState<string>(
+    defaultNextHourLocalValue,
+  );
+  const [loadLb, setLoadLb] = useState<string>('45000');
+  const [spacingMi, setSpacingMi] = useState<SpacingMi>(25);
+  const [scenario, setScenario] = useState<Scenario>('live');
+  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+
+  const mutation = useMutation({
+    mutationFn: analyzeRoutes,
+    onSuccess: (res) => {
+      setSelectedRouteId(res.recommended_route_id);
+    },
+  });
+
+  useEffect(() => {
+    if (!mutation.isPending) {
+      return;
+    }
+    const startedAt = performance.now();
+    const id = window.setInterval(() => {
+      setElapsedSeconds((performance.now() - startedAt) / 1000);
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [mutation.isPending]);
+
+  const handleAnalyze = () => {
+    const parsedLoad = Number(loadLb);
+    setElapsedSeconds(0);
+    mutation.mutate({
+      origin: toLocationInput(origin),
+      destination: toLocationInput(destination),
+      departure_iso: localInputToUtcIso(departureLocal),
+      load_lb: Number.isFinite(parsedLoad) ? parsedLoad : 0,
+      spacing_mi: spacingMi,
+      scenario,
+    });
+  };
+
+  const apiError =
+    mutation.error instanceof ApiError ? mutation.error : null;
+  const fieldErrors =
+    apiError && apiError.status === 422 ? apiError.fieldErrors : {};
+  const bannerError =
+    mutation.error && (!apiError || apiError.status !== 422)
+      ? mutation.error.message
+      : null;
+
+  const activeData = mutation.data;
+  const effectiveSelectedRouteId =
+    selectedRouteId &&
+    activeData?.routes.some((r) => r.route_id === selectedRouteId)
+      ? selectedRouteId
+      : activeData?.recommended_route_id ?? null;
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
+    <div className="app-shell">
+      <aside className="sidebar">
+        <header className="app-header">
+          <div className="brand-row">
+            <span className="brand-badge">Spotter</span>
+            <h1>Route Weather Risk</h1>
+          </div>
+          <p className="brand-sub">
+            Compare weather severity &amp; wind-load rules across alternative truck corridors.
           </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+        </header>
 
-      <div className="ticks"></div>
+        <RouteForm
+          origin={origin}
+          destination={destination}
+          departureLocal={departureLocal}
+          loadLb={loadLb}
+          spacingMi={spacingMi}
+          scenario={scenario}
+          onOriginChange={setOrigin}
+          onDestinationChange={setDestination}
+          onDepartureLocalChange={setDepartureLocal}
+          onLoadLbChange={setLoadLb}
+          onSpacingMiChange={setSpacingMi}
+          onScenarioChange={setScenario}
+          onSubmit={handleAnalyze}
+          isSubmitting={mutation.isPending}
+          elapsedSeconds={elapsedSeconds}
+          fieldErrors={fieldErrors}
+        />
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+        <RouteList
+          data={activeData}
+          selectedRouteId={effectiveSelectedRouteId}
+          onSelectRoute={setSelectedRouteId}
+          isLoading={mutation.isPending}
+          elapsedSeconds={elapsedSeconds}
+          errorMessage={bannerError}
+        />
+      </aside>
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+      <main className="map-pane">
+        <RouteMap
+          routes={activeData?.routes ?? []}
+          recommendedRouteId={activeData?.recommended_route_id ?? null}
+          selectedRouteId={effectiveSelectedRouteId}
+          onSelectRoute={setSelectedRouteId}
+        />
+        <div className="legend-overlay">
+          <RiskLegend anyClamped={activeData?.any_forecast_clamped} />
+        </div>
+      </main>
+    </div>
+  );
 }
-
-export default App
