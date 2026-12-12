@@ -20,3 +20,5 @@ services:
         sync: false
       - key: MAPBOX_TOKEN
         sync: false
+      - key: OPEN_METEO_URL
+        value: "https://api.open-meteo.com/v1/forecast"

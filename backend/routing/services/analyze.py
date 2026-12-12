@@ -297,18 +297,19 @@ def analyze_routes(
     departure_utc = departure_utc.astimezone(timezone.utc)
     try:
         series_list = fetch_hourly_batch(all_coords, start_date=departure_utc)
-    except Exception:
+    except Exception as exc:
+        weather_s = time.perf_counter() - t_w0
+        logger.warning(
+            "analyze_routes_weather_failed checkpoints=%.3fs weather=%.3fs scenario=%s reason=%s",
+            checkpoints_s,
+            weather_s,
+            scenario,
+            exc,
+        )
         if scenario == "storm":
             fallback = _calm_fallback_series(departure_utc.replace(minute=0, second=0, microsecond=0))
             series_list = [fallback] * len(all_coords)
         else:
-            weather_s = time.perf_counter() - t_w0
-            logger.info(
-                "analyze_routes_timing checkpoints=%.3fs weather=%.3fs status=weather_unavailable scenario=%s",
-                checkpoints_s,
-                weather_s,
-                scenario,
-            )
             return _weather_unavailable_response(routes, route_checkpoints_meta, departure_utc, scenario)
     weather_s = time.perf_counter() - t_w0
 

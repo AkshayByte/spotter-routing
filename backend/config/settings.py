@@ -162,6 +162,10 @@ CACHES = {
 
 # External APIs
 MAPBOX_TOKEN = os.getenv('MAPBOX_TOKEN', '')
+OPEN_METEO_URL = (
+    os.getenv('OPEN_METEO_URL', 'https://api.open-meteo.com/v1/forecast').strip()
+    or 'https://api.open-meteo.com/v1/forecast'
+)
 
 LOGGING = {
     'version': 1,

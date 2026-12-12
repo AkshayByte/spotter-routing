@@ -1,22 +1,26 @@
 from datetime import date, datetime, timedelta, timezone
+import logging
 from unittest.mock import MagicMock
 import pytest
 import requests
 from django.core.cache import cache
 
 from routing.services.weather import (
+    DEFAULT_OPEN_METEO_URL,
     HourlySeries,
+    OPEN_METEO_URL,
     WeatherError,
     fetch_hourly_batch,
     interpolate_weather,
 )
 
 
-def _mock_response(status_code=200, payload=None, text=""):
+def _mock_response(status_code=200, payload=None, text="", reason=""):
     resp = MagicMock()
     resp.status_code = status_code
     resp.json.return_value = payload
     resp.text = text
+    resp.reason = reason
     return resp
 
 
@@ -247,3 +251,80 @@ def test_fetch_hourly_batch_fetches_chunks_in_parallel_when_no_session(monkeypat
     assert len(res) == 150
     assert res[0].wind_mph == (30.0,)
     assert res[149].wind_mph == (44.9,)
+
+
+def test_open_meteo_url_default_and_env_override(monkeypatch):
+    assert OPEN_METEO_URL == DEFAULT_OPEN_METEO_URL == "https://api.open-meteo.com/v1/forecast"
+
+    single_payload = {
+        "hourly": {
+            "time": ["2026-12-12T00:00"],
+            "wind_speed_10m": [10.0],
+            "wind_gusts_10m": [15.0],
+            "rain": [0.0],
+            "showers": [0.0],
+            "snowfall": [0.0],
+        }
+    }
+    session = MagicMock()
+    session.get.return_value = _mock_response(200, single_payload)
+
+    # Default URL used when env var is unset
+    monkeypatch.delenv("OPEN_METEO_URL", raising=False)
+    fetch_hourly_batch([(40.0, -74.0)], start_date=date(2026, 12, 12), session=session)
+    assert session.get.call_args.args[0] == "https://api.open-meteo.com/v1/forecast"
+
+    # Env var overrides URL
+    cache.clear()
+    custom_url = "https://proxy.example.com/v1/forecast"
+    monkeypatch.setenv("OPEN_METEO_URL", custom_url)
+    fetch_hourly_batch([(40.0, -74.0)], start_date=date(2026, 12, 12), session=session)
+    assert session.get.call_args.args[0] == custom_url
+
+
+def test_weather_failures_log_status_and_reason(caplog):
+    dep = date(2026, 12, 12)
+    session = MagicMock()
+
+    with caplog.at_level(logging.WARNING, logger="routing.services.weather"):
+        # 1. HTTP >= 400 logs status + reason
+        session.get.return_value = _mock_response(
+            429,
+            text='{"error":true,"reason":"Minutely limit exceeded"}',
+            reason="Too Many Requests",
+        )
+        with pytest.raises(WeatherError, match="429"):
+            fetch_hourly_batch([(40.0, -74.0)], start_date=dep, session=session)
+        assert any("429" in r.message and "Too Many Requests" in r.message for r in caplog.records)
+
+        # 2. RequestException with attached HTTP response logs status + reason
+        caplog.clear()
+        err_resp = _mock_response(503, text="Upstream down", reason="Service Unavailable")
+        session.get.side_effect = requests.HTTPError("503 Server Error", response=err_resp)
+        with pytest.raises(WeatherError, match="503"):
+            fetch_hourly_batch([(40.0, -74.0)], start_date=dep, session=session)
+        assert any("503" in r.message and "Service Unavailable" in r.message for r in caplog.records)
+
+        # 3. Network timeout without HTTP response logs exception type and reason
+        caplog.clear()
+        session.get.side_effect = requests.Timeout("timed out after 10s")
+        with pytest.raises(WeatherError, match="timed out"):
+            fetch_hourly_batch([(40.0, -74.0)], start_date=dep, session=session)
+        assert any("request_exception" in r.message and "Timeout" in r.message for r in caplog.records)
+
+        # 4. Invalid JSON logs HTTP status and invalid_json reason
+        caplog.clear()
+        session.get.side_effect = None
+        bad_json_resp = _mock_response(200, text="not-json", reason="OK")
+        bad_json_resp.json.side_effect = ValueError("No JSON")
+        session.get.return_value = bad_json_resp
+        with pytest.raises(WeatherError, match="invalid JSON"):
+            fetch_hourly_batch([(40.0, -74.0)], start_date=dep, session=session)
+        assert any("200" in r.message and "invalid_json" in r.message for r in caplog.records)
+
+        # 5. Missing hourly.time logs reason
+        caplog.clear()
+        session.get.return_value = _mock_response(200, payload={"error": True, "reason": "Bad parameter"})
+        with pytest.raises(WeatherError, match="missing hourly.time"):
+            fetch_hourly_batch([(40.0, -74.0)], start_date=dep, session=session)
+        assert any("200" in r.message and "Bad parameter" in r.message for r in caplog.records)

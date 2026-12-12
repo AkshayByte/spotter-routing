@@ -128,6 +128,7 @@ See `.env.example` for reference values.
 | Variable | Scope | Description |
 | --- | --- | --- |
 | `MAPBOX_TOKEN` | Backend | Server-side Mapbox token for Geocoding and Directions |
+| `OPEN_METEO_URL` | Backend | Open-Meteo forecast endpoint URL (defaults to `https://api.open-meteo.com/v1/forecast`) |
 | `DJANGO_SECRET_KEY` | Backend | Django secret key |
 | `DEBUG` | Backend | Defaults to `False` in `backend/config/settings.py`; set `True` locally |
 | `ALLOWED_HOSTS` | Backend | Comma-separated hostnames (`RENDER_EXTERNAL_HOSTNAME` is also appended automatically when set) |

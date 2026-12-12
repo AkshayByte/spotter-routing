@@ -5,17 +5,66 @@ from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+import logging
+import os
 from typing import Sequence
 
 import requests
+from django.conf import settings
 from django.core.cache import cache
 
 from routing.services.http import DEFAULT_TIMEOUT_S, get_shared_session
 
-OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+logger = logging.getLogger(__name__)
+
+DEFAULT_OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+OPEN_METEO_URL = (
+    os.getenv("OPEN_METEO_URL", "").strip()
+    or getattr(settings, "OPEN_METEO_URL", "")
+    or DEFAULT_OPEN_METEO_URL
+)
 CACHE_TTL_SECONDS = 30 * 60  # 30 minutes
 FORECAST_DAYS = 5
 MAX_COORDS_PER_REQUEST = 100  # Keep Open-Meteo GET query string well under ~2 KB URL limits
+
+
+def _get_open_meteo_url() -> str:
+    """Resolve the Open-Meteo URL, honoring runtime env/settings overrides."""
+    env_url = os.getenv("OPEN_METEO_URL", "").strip()
+    if env_url:
+        return env_url
+    if OPEN_METEO_URL != DEFAULT_OPEN_METEO_URL:
+        return OPEN_METEO_URL
+    return getattr(settings, "OPEN_METEO_URL", "") or DEFAULT_OPEN_METEO_URL
+
+
+def _extract_reason_and_body(resp) -> tuple[str, str]:
+    """Extract clean HTTP reason phrase and compact body snippet from a Response."""
+    raw_reason = getattr(resp, "reason", None)
+    reason = raw_reason.strip() if isinstance(raw_reason, str) and raw_reason.strip() else ""
+    raw_text = getattr(resp, "text", None)
+    body = raw_text[:300].replace("\n", " ").strip() if isinstance(raw_text, str) else ""
+    if not reason:
+        reason = body or "unknown"
+    return reason, body
+
+
+def _log_weather_failure(
+    *,
+    url: str,
+    status_code: int | str,
+    reason: str,
+    coords_count: int,
+    detail: str = "",
+) -> None:
+    logger.warning(
+        "weather_fetch_failed url=%s status=%s reason=%r coords=%d detail=%r",
+        url,
+        status_code,
+        reason,
+        coords_count,
+        detail,
+    )
 
 
 class WeatherError(RuntimeError):
@@ -91,7 +140,16 @@ def _parse_hourly_payload(payload: dict) -> HourlySeries:
     hourly = payload.get("hourly") or {}
     raw_times = hourly.get("time") or []
     if not raw_times:
-        raise WeatherError("Open-Meteo response missing hourly.time.")
+        api_reason = payload.get("reason") if isinstance(payload, dict) else None
+        reason = api_reason or "missing hourly.time"
+        _log_weather_failure(
+            url=_get_open_meteo_url(),
+            status_code=200,
+            reason=str(reason),
+            coords_count=1,
+            detail=str(payload)[:300],
+        )
+        raise WeatherError(f"Open-Meteo response missing hourly.time ({reason}).")
 
     times = tuple(
         datetime.fromisoformat(t).replace(tzinfo=timezone.utc)
@@ -155,6 +213,7 @@ def fetch_hourly_batch(
         ]
 
         def _fetch_chunk(chunk: list[tuple[float, float]], chunk_session) -> list[tuple[tuple[float, float], HourlySeries]]:
+            url = _get_open_meteo_url()
             params = {
                 "latitude": ",".join(f"{lat:.1f}" for lat, _ in chunk),
                 "longitude": ",".join(f"{lon:.1f}" for _, lon in chunk),
@@ -165,15 +224,58 @@ def fetch_hourly_batch(
                 **time_params,
             }
             try:
-                resp = chunk_session.get(OPEN_METEO_URL, params=params, timeout=DEFAULT_TIMEOUT_S)
+                resp = chunk_session.get(url, params=params, timeout=DEFAULT_TIMEOUT_S)
             except requests.RequestException as exc:
-                raise WeatherError(f"Open-Meteo request failed: {exc}") from exc
-            if resp.status_code >= 400:
-                raise WeatherError(f"Open-Meteo failed ({resp.status_code}): {resp.text[:200]}")
+                resp_obj = getattr(exc, "response", None)
+                status_code = getattr(resp_obj, "status_code", None)
+                if resp_obj is not None:
+                    reason, body = _extract_reason_and_body(resp_obj)
+                else:
+                    reason = type(exc).__name__
+                    body = str(exc)[:300]
+                _log_weather_failure(
+                    url=url,
+                    status_code=status_code if status_code is not None else "request_exception",
+                    reason=reason,
+                    coords_count=len(chunk),
+                    detail=body or str(exc)[:300],
+                )
+                raise WeatherError(f"Open-Meteo request failed ({status_code or 'network'} {reason}): {exc}") from exc
 
-            data = resp.json()
+            if resp.status_code >= 400:
+                reason, body = _extract_reason_and_body(resp)
+                _log_weather_failure(
+                    url=url,
+                    status_code=resp.status_code,
+                    reason=reason,
+                    coords_count=len(chunk),
+                    detail=body,
+                )
+                raise WeatherError(f"Open-Meteo failed ({resp.status_code} {reason}): {body[:200]}")
+
+            try:
+                data = resp.json()
+            except ValueError as exc:
+                reason, body = _extract_reason_and_body(resp)
+                _log_weather_failure(
+                    url=url,
+                    status_code=resp.status_code,
+                    reason=f"invalid_json ({reason})",
+                    coords_count=len(chunk),
+                    detail=body or str(exc)[:300],
+                )
+                raise WeatherError(f"Open-Meteo invalid JSON ({resp.status_code} {reason}): {exc}") from exc
+
             items = data if isinstance(data, list) else [data]
             if len(items) != len(chunk):
+                reason, body = _extract_reason_and_body(resp)
+                _log_weather_failure(
+                    url=url,
+                    status_code=resp.status_code,
+                    reason=f"item_count_mismatch ({reason})",
+                    coords_count=len(chunk),
+                    detail=f"items={len(items)} expected={len(chunk)} body={body}",
+                )
                 raise WeatherError(
                     f"Open-Meteo returned {len(items)} items for {len(chunk)} coordinates."
                 )

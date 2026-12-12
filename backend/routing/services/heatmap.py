@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 from bisect import bisect_right
+import logging
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Sequence
+
+logger = logging.getLogger(__name__)
 
 from routing.services.analyze import (
     _apply_storm_overlay,
@@ -128,7 +131,13 @@ def generate_heatmap(
 
     try:
         series_list = fetch_hourly_batch(corridor_points, start_date=departure_utc)
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "heatmap_weather_failed scenario=%s points=%d reason=%s",
+            scenario,
+            len(corridor_points),
+            exc,
+        )
         if scenario == "storm":
             fallback = _calm_fallback_series(departure_utc.replace(minute=0, second=0, microsecond=0))
             series_list = [fallback] * len(corridor_points)
